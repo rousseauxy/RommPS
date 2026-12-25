@@ -129,6 +129,7 @@ a { color: var(--accent-text); }
 #pickList button::after { content: "\203A"; margin-left: 12px; color: var(--text-muted); }
 /* Phones: the name and the connection on one line, the tabs in one row under it. */
 @media (max-width: 640px) {
+  body { font-size: 16px; }
   header { gap: 8px 12px; padding: 8px 10px; }
   header h1 { font-size: 19px; margin: 0; }
   #conn { flex: 1; min-width: 0; font-size: 13px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -136,6 +137,50 @@ a { color: var(--accent-text); }
   nav::-webkit-scrollbar { display: none; }
   .tab { flex: 1 0 auto; padding: 8px 3px; font-size: 13px; }
   main { padding: 12px 10px 40px; }
+  button { padding: 6px 12px; font-size: 14px; }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  .card { padding: 14px; }
+  .card h2 { font-size: 18px; }
+  .card h3 { font-size: 16px; }
+  .code { font-size: 38px; letter-spacing: 4px; }
+  /* The setup steps in one row, and messages across the bottom. */
+  .steps { gap: 4px; flex-wrap: nowrap; margin-bottom: 14px; }
+  .steps span { flex: 1 1 auto; padding: 5px 4px; font-size: 12px; text-align: center; white-space: nowrap; }
+  #toast { left: 10px; right: 10px; bottom: 12px; max-width: none; transform: none; padding: 10px 14px; font-size: 14px; text-align: center; }
+  .card ul { padding-left: 18px; }
+  .emu { padding: 12px; }
+  #emuChoices > .row { margin-bottom: 12px; }
+  /* What the emulator scan found: the names take the width there is, a long one wraps. */
+  .emu .group { gap: 8px; }
+  .emu .group > small { width: 64px; flex-basis: 64px; }
+  .emu .group > div { flex: 1; min-width: 0; }
+  .emu .group .pill { font-size: 12px; padding: 2px 8px; margin: 0 4px 5px 0; white-space: normal; overflow-wrap: anywhere; }
+  .emu .path { font-size: 13px; overflow-wrap: anywhere; }
+  .emu .head { font-size: 16px; }
+  .emu .head b { font-size: 17px; }
+  /* The folder picker's buttons on one line, and a system's games next to its name. */
+  #picker .row { flex-wrap: nowrap; gap: 8px; }
+  #ownSystems .head { flex-wrap: nowrap; }
+  #ownSystems .head .pill { margin: 0; }
+  /* Two tiles next to each other: systems, collections, game covers, the status boxes. */
+  .plats, .grid, .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 10px; gap: 10px; }
+  .plat { padding: 12px; min-width: 0; }
+  .plat .logo { height: 60px; margin-bottom: 6px; } .plat .logo img { width: 60px; height: 60px; } .plat .logo span { font-size: 28px; }
+  .plat .n { font-size: 15px; overflow-wrap: anywhere; }
+  .stat { padding: 10px 12px; min-width: 0; } .stat b { font-size: 18px; overflow-wrap: anywhere; }
   /* A wide table scrolls by itself, not the whole page. */
-  table { display: block; overflow-x: auto; }
+  table { display: block; overflow-x: auto; font-size: 13px; }
+  td, th { padding: 7px 4px; } th { font-size: 12px; }
+  /* The console's folders: a block per system, a line per folder. */
+  #pathsTable thead { display: none; }
+  #pathsTable tbody, #pathsTable tr { display: block; }
+  #pathsTable tr { padding: 10px 0; border-bottom: 1px solid var(--outline); }
+  #pathsTable td { display: block; border: 0; padding: 3px 0; }
+  #pathsTable td:first-child { font-weight: 600; }
+  #pathsTable td + td { position: relative; padding-left: 56px; }
+  #pathsTable.noSaves .syncCol { display: none; }
+  #pathsTable td + td::before { position: absolute; left: 0; font-size: 13px; color: var(--text-muted); }
+  #pathsTable td:nth-child(2)::before { content: "Games"; } #pathsTable td:nth-child(3)::before { content: "Saves"; }
+  #pathsTable td:nth-child(4)::before { content: "States"; } #pathsTable td:nth-child(5)::before { content: "BIOS"; }
+  #pathsTable code { font-size: 13px; }
 }
