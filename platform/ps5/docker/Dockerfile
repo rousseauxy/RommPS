@@ -3,6 +3,10 @@
 FROM ubuntu:24.04
 
 ARG SDK_VERSION=v0.43
+# The SDK's startup code (crt1.o) from a later commit: v0.43 can't start on
+# firmware 14.00 to 14.42, whose kernel offsets came after it (crt/kernel.c).
+# No release has all of them yet (v0.50 stops at 14.22). Drop this once one does.
+ARG SDK_CRT_COMMIT=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
 ARG PACBREW_VERSION=v0.40.3
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -17,6 +21,12 @@ RUN wget -q -O /tmp/sdk.zip \
     && unzip -q /tmp/sdk.zip -d /opt \
     && rm /tmp/sdk.zip \
     && chmod +x /opt/ps5-payload-sdk/bin/*
+
+RUN git clone -q --filter=blob:none https://github.com/ps5-payload-dev/sdk /tmp/sdk-src \
+    && git -C /tmp/sdk-src checkout -q ${SDK_CRT_COMMIT} \
+    && make -C /tmp/sdk-src/crt LLVM_CONFIG=llvm-config-18 >/dev/null \
+    && install -m 644 /tmp/sdk-src/crt/crt1.o /opt/ps5-payload-sdk/target/lib/crt1.o \
+    && rm -rf /tmp/sdk-src
 
 # The bundle carries its own SDK copy; only take the libraries and the
 # *-config scripts so the SDK stays at ${SDK_VERSION}.
