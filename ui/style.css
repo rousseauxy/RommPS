@@ -119,3 +119,15 @@ a { color: var(--accent-text); }
 .tgame { margin: 10px 0 10px 14px; }
 .tfile { margin: 4px 0 0 10px; word-break: break-all; }
 .noSaves .syncCol { display: none; }
+/* Phones: the name and the connection on one line, the tabs in one row under it. */
+@media (max-width: 640px) {
+  header { gap: 8px 12px; padding: 8px 10px; }
+  header h1 { font-size: 19px; margin: 0; }
+  #conn { flex: 1; min-width: 0; font-size: 13px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  nav { order: 1; width: 100%; gap: 2px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  nav::-webkit-scrollbar { display: none; }
+  .tab { flex: 1 0 auto; padding: 8px 3px; font-size: 13px; }
+  main { padding: 12px 10px 40px; }
+  /* A wide table scrolls by itself, not the whole page. */
+  table { display: block; overflow-x: auto; }
+}
