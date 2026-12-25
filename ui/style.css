@@ -119,6 +119,12 @@ a { color: var(--accent-text); }
 .tgame { margin: 10px 0 10px 14px; }
 .tfile { margin: 4px 0 0 10px; word-break: break-all; }
 .noSaves .syncCol { display: none; }
+/* A system's own folders, and the picker that opens under one of them. */
+.ownDir { flex-wrap: nowrap; margin-top: 8px; }
+.ownDir > small { flex: 0 0 52px; } .ownDir > code, .ownDir > span { flex: 1 1 0; min-width: 0; font-size: 14px; }
+#pickList { max-height: 50vh; overflow-y: auto; margin-top: 12px; }
+#pickList button { display: flex; justify-content: space-between; width: 100%; margin: 0 0 6px; padding: 9px 12px; text-align: left; word-break: break-all; }
+#pickList button::after { content: "\203A"; margin-left: 12px; color: var(--text-muted); }
 /* Phones: the name and the connection on one line, the tabs in one row under it. */
 @media (max-width: 640px) {
   header { gap: 8px 12px; padding: 8px 10px; }
