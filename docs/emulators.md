@@ -208,7 +208,7 @@ Xbox 360. Games go in /data/xps360/games, a folder each; saves sync for its play
 
 Wii U (Cemu), 3DS (Azahar), DS (melonDS) and Switch (Eden). Saves sync for all four; 3DS and DS save states load only in PS5-ECAM.
 
-`{user_dir}` for wiiu: `{root}`, else `/data/cemu`, the first with `.ecam-separated-v2` in it, else the first that's there; `{user_dir}` for 3ds: `{root}/azahar`, else `/data/azahar`, the first with `.ecam-separated-v2` in it, else the first that's there; `{user_dir}` for nds: `{root}/melonds`, else `/data/melonds`, the first with `.ecam-separated-v2` in it, else the first that's there; `{user_dir}` for switch: `{root}/eden`, else `/data/eden`, the first with `.ecam-separated-v2` in it, else the first that's there.
+`{user_dir}` for wiiu: `{root}`, else `/data/cemu`, the first with `.ecam-separated-v2` in it, else the first with `mlc01/usr` in it, else the first that's there; `{user_dir}` for 3ds: `{root}/azahar`, else `/data/azahar`, the first with `.ecam-separated-v2` in it, else the first that's there; `{user_dir}` for nds: `{root}/melonds`, else `/data/melonds`, the first with `.ecam-separated-v2` in it, else the first that's there; `{user_dir}` for switch: `{root}/eden`, else `/data/eden`, the first with `.ecam-separated-v2` in it, else the first that's there.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|

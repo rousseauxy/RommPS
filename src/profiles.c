@@ -1289,13 +1289,14 @@ static int named_dir(const cJSON *o, const char *key, const char *const *vars, c
  * "user_dir_has" in it, else the first that exists, else the last. PS5-ECAM
  * 5.1 marks each system it moved out of /data/ps5cemu (when the user says
  * yes, and not for one that couldn't move), and leaves empty folders behind
- * for others. 1 when the mark (or the file, naming a folder that's there)
- * picked it. */
+ * for others. Installed new it moves nothing, so there's no mark: then the
+ * first folder with "user_dir_used" in it, before the first that exists. 1
+ * when the mark (or the file, naming a folder that's there) picked it. */
 static int pick_user_dir(char *out, size_t n, const cJSON *o, const char *root) {
     const char *uvars[] = {"root", root, NULL};
     if (named_dir(o, "user_dir", uvars, out, n)) return dir_exists(out);
-    const char *has = jstr(o, NULL, "user_dir_has", "");
-    char list[PATH_MAX_LEN], probe[PATH_MAX_LEN], there[PATH_MAX_LEN] = "", *save = NULL;
+    const char *has = jstr(o, NULL, "user_dir_has", ""), *in_use = jstr(o, NULL, "user_dir_used", "");
+    char list[PATH_MAX_LEN], probe[PATH_MAX_LEN], there[PATH_MAX_LEN] = "", used[PATH_MAX_LEN] = "", *save = NULL;
     str_template(list, sizeof list, jstr(o, NULL, "user_dir", "{root}"), uvars);
     out[0] = 0;
     for (char *t = strtok_r(list, ",", &save); t; t = strtok_r(NULL, ",", &save)) {
@@ -1304,9 +1305,14 @@ static int pick_user_dir(char *out, size_t n, const cJSON *o, const char *root) 
             path_join(probe, sizeof probe, t, has);
             if (dir_exists(probe) || file_size(probe) >= 0) return 1;
         }
+        if (in_use[0] && !used[0]) {
+            path_join(probe, sizeof probe, t, in_use);
+            if (dir_exists(probe)) str_copy(used, sizeof used, t);
+        }
         if (!there[0] && dir_exists(t)) str_copy(there, sizeof there, t);
     }
-    if (there[0]) str_copy(out, n, there);
+    if (used[0]) str_copy(out, n, used);
+    else if (there[0]) str_copy(out, n, there);
     return 0;
 }
 

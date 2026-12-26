@@ -2819,6 +2819,30 @@ syncnow
 own=$(curl -skf "$SV/_admin/dump" | python3 -c "import json,sys; print([s['content'] for s in json.load(sys.stdin)['saves'] if s['rom_id'] == 940])")
 [[ "$own" == "['ngp-own-1']" ]] || fail "the save in the system's own folder must go up (the root has no saves/ in it): $own"
 [[ ! -e "$EC/games" && ! -e "$EC/saves" ]] || fail "nothing may be made in the folder the system left: $(ls "$EC")"
+echo "    no mark (installed new, or never moved): the first with \"user_dir_used\" in it, whatever else is there"
+EW="$T/ecamnew"; mkdir -p "$EW"/{new,left/games,old/mlc/usr} "$T"/ecam{new,left}2/mlc/usr "$T/ecamold2/games"
+python3 - "$API" "$EW" "$T" <<'PY' >/dev/null
+import json, sys, urllib.request
+api, root, t = sys.argv[1:4]
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+profiles = cfg["profiles"] + [
+    {"id": "ecam-" + k, "name": "ECAM-" + k, "enabled": True, "root": root + "/" + k, "platforms": [
+        {"romm": ["wiiu"], "dir": "wiiu", "user_dir": "{root}," + t + "/ecam" + k + "2", "user_dir_has": ".moved",
+         "user_dir_used": "mlc/usr", "rom_dir": "{user_dir}/games"}]} for k in ("new", "left", "old")]
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
+got=$(curl -sf "$API/api/paths" | python3 -c "
+import json,sys; d={m['profile']: m['rom_dir'] for m in json.load(sys.stdin)}; print(*[d.get('ECAM-' + k) for k in ('new', 'left', 'old')])")
+[[ "$got" == "$T/ecamnew2/games $T/ecamleft2/games $EW/old/games" ]] || fail "the folder the system is really in: $got"
+python3 - "$API" <<'PY' >/dev/null
+import json, sys, urllib.request
+api = sys.argv[1]
+cfg = json.load(urllib.request.urlopen(api + "/api/config"))
+profiles = [p for p in cfg["profiles"] if not p.get("id", "").startswith("ecam-")]
+req = urllib.request.Request(api + "/api/config", json.dumps({"profiles": profiles}).encode(), {"Content-Type": "application/json"})
+urllib.request.urlopen(req)
+PY
 
 echo "28d. Xbox 360 saves: the first signed-in player's <title id>/00000001 and its headers, as a zip per game; games in a folder each"
 XE="$T/x360emu"; XU="$XE/saves/E0005F7A522743A4"; XO="$XE/saves/E0000000000000AB"

@@ -356,6 +356,7 @@
         "root": "/data/ps5cemu", "mount_games": "data",
         "platforms": [
           {"romm": ["wiiu"], "dir": "wiiu", "emulator": "cemu", "user_dir": "{root},/data/cemu", "user_dir_has": ".ecam-separated-v2",
+          "user_dir_used": "mlc01/usr",
           "rom_dir": "{user_dir}/games", "bios_dir": "{user_dir}",
           "save_layout": "wiiu", "bundle_dirs": "{user_dir}/mlc01/usr/save", "wiiu_accounts": "{root}/ps5cemu.json",
           "firmware": {"only_files": ["keys.txt"]}},

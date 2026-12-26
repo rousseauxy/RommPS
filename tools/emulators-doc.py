@@ -74,7 +74,9 @@ def section(console, path):
         if homes:
             lines.append("; ".join("`{user_dir}`%s: %s%s, the first %s" % (
                 who, named(o, "user_dir"), ", else ".join(code(x) for x in o["user_dir"].split(",")),
-                "with %s in it, else the first that's there" % code(o["user_dir_has"]) if o.get("user_dir_has") else "that's there") for who, o in homes) + ".")
+                ("with %s in it, " % code(o["user_dir_has"]) if o.get("user_dir_has") else "") +
+                ("else the first with %s in it, " % code(o["user_dir_used"]) if o.get("user_dir_used") else "") +
+                ("else the first that's there" if o.get("user_dir_has") else "that's there")) for who, o in homes) + ".")
             lines.append("")
         lines.append("| System | Games | Saves | Save files | Saved as | States | State files | Memory cards |")
         lines.append("|---|---|---|---|---|---|---|---|")
