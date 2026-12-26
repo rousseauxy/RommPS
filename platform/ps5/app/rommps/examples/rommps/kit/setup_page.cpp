@@ -911,6 +911,22 @@ std::vector<std::string> SetupPage::uncovered() const
     return out;
 }
 
+std::string SetupPage::turned_off_for(const Own &o) const
+{
+    std::string names;
+    for (const Emulator &e : emulators_)
+    {
+        const bool plays = std::any_of(e.systems.begin(), e.systems.end(), [&o](const System &sy) {
+            return std::any_of(sy.slugs.begin(), sy.slugs.end(), [&o](const std::string &slug) {
+                return std::find(o.slugs.begin(), o.slugs.end(), slug) != o.slugs.end();
+            });
+        });
+        if (e.ready && plays)
+            names += (names.empty() ? "" : ", ") + e.name;
+    }
+    return names;
+}
+
 void SetupPage::open_picker(App &app, const std::string &key, int which, const std::string &root)
 {
     picking_ = true;
@@ -1245,9 +1261,9 @@ std::vector<Row> SetupPage::emulator_rows(const App &app, std::vector<RowRef> *r
     for (const std::string &key : left)
     {
         const Own &o = own_.at(key);
-        char detail[96];
-        std::snprintf(detail, sizeof detail, "%d game%s  \xC2\xB7  no emulator plays it", o.games, o.games == 1 ? "" : "s");
-        add_own(key, detail);
+        const std::string off = turned_off_for(o);
+        add_own(key, std::to_string(o.games) + (o.games == 1 ? " game" : " games") + "  \xC2\xB7  " +
+                         (off.empty() ? "no emulator plays it" : "turned off above: " + off));
     }
     Row next{RowKind::action, editing_ ? "Save" : "Continue", "", ""};
     next.enabled = !busy_;

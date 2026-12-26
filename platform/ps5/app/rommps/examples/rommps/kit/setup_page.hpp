@@ -224,6 +224,8 @@ class SetupPage
     bool has_ps2_game_saves() const;
     // The server's systems no ticked emulator plays, in the server's order.
     std::vector<std::string> uncovered() const;
+    // The emulators here that could play one of those: installed, but turned off for it.
+    std::string turned_off_for(const Own &o) const;
     // The folder picker (/api/fs), for one of a system's folders.
     void open_picker(App &app, const std::string &key, int which, const std::string &root = "");
     void browse(App &app, const std::string &path);

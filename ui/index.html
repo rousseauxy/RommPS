@@ -1060,7 +1060,7 @@ function renderOwn() {
       }).join("") : "") + "</div>";
   };
   $("ownSystems").innerHTML =
-    (systems ? "<h3>No emulator found for these</h3>" +
+    (systems ? "<h3>No emulator turned on for these</h3>" +
       '<p class="muted">Turn one on to pick its folders.</p>' +
       all.slice(0, systems).map(card).join("") : "") +
     (all.length > systems ? "<h3>Emulators with no preset yet</h3>" +
