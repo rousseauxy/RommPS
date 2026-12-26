@@ -26,6 +26,8 @@ typedef struct {
     char id[100], name[140];
     char emulator[32], root[PATH_MAX_LEN], core[64], cores_dir[PATH_MAX_LEN], system[64];
     char path[PATH_MAX_LEN];
+    char app[16];  /* the app to open, for one that isn't handed the game's file: the game itself, or its emulator */
+    int opens;     /* that app is the emulator: the game is picked in there */
     double saved; /* its newest save or state of the game */
 } way;
 
@@ -105,9 +107,30 @@ static void cores_dir(const profile_map *m, cores_memo *memo, char *out, size_t 
     str_copy(out, n, memo->dir);
 }
 
-/* Every way to play the game, the best first; any: just the first one found. */
+/* One of the console's own games: its title id, when the console has it as an app. */
+static int console_app(const profile_map *m, const char *path, const char *known, char *out, size_t n) {
+    if (gameid_ps_image(path, m->image_mounts, out, n) != 0) {
+        str_copy(out, n, known);
+        if (!out[0] && gameid_ps4(path, out, n) != 0) out[0] = 0;
+    }
+    return out[0] && detect_app_installed(out);
+}
+
+/* The emulator's app: the first of its title ids that's installed. */
+static int emulator_app(const profile_map *m, char *out, size_t n) {
+    const cJSON *t;
+    cJSON_ArrayForEach(t, cJSON_GetObjectItemCaseSensitive(detect_catalog_entry(m->profile_id), "title_ids"))
+        if (cJSON_IsString(t) && detect_app_installed(t->valuestring)) {
+            str_copy(out, n, t->valuestring);
+            return 1;
+        }
+    return 0;
+}
+
+/* Every way to play the game, the best first; any: just the first one found.
+ * An emulator that can only be opened comes after all that start the game. */
 static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_memo *memo, way **out) {
-    char places[MAX_PLACES][PATH_MAX_LEN], dirs[MAX_PLACES][64], last[100] = "";
+    char places[MAX_PLACES][PATH_MAX_LEN], dirs[MAX_PLACES][64], ids[MAX_PLACES][16], last[100] = "";
     int np = 0, k = 0;
     *out = NULL;
     const cJSON *e;
@@ -115,6 +138,7 @@ static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_me
     cJSON_ArrayForEach(e, state_section("roms")) {
         if ((int)jget_num(e, "rom_id", 0) != rom_id || jget_num(e, "with", 0) > 0 || np == MAX_PLACES) continue;
         str_copy(dirs[np], sizeof dirs[0], jget_str(e, "platform_dir", ""));
+        str_copy(ids[np], sizeof ids[0], jget_str(e, "game_id", ""));
         str_copy(places[np++], sizeof places[0], e->string);
     }
     char key[16];
@@ -123,10 +147,12 @@ static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_me
     state_unlock();
 
     /* The main emulator, then the extras, then RetroArch's other cores. */
-    for (int pass = 0; pass < 3; pass++)
+    for (int round = 0; round < 6; round++)
         for (int i = 0; i < n; i++) {
             const profile_map *m = &maps[i];
-            if ((m->twin ? 2 : m->extra ? 1 : 0) != pass || m->console_games) continue;
+            const int pass = round % 3, opens = round >= 3;
+            if ((m->twin ? 2 : m->extra ? 1 : 0) != pass || (opens && (m->console_games || is_retroarch(m)))) continue;
+            const char *known = "";
             way w;
             memset(&w, 0, sizeof w);
             for (int p = 0; p < np && !w.path[0]; p++) {
@@ -135,13 +161,14 @@ static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_me
                 if (!within(places[p], m->rom_dir) || (dirs[p][0] && strcmp(dirs[p], m->platform_dir) != 0 && !m->extra)) continue;
                 if (!file_exists(places[p]) && !dir_exists(places[p])) continue;
                 str_copy(w.path, sizeof w.path, places[p]);
+                known = ids[p];
             }
             if (!w.path[0]) continue;
             /* The main emulator's games are mounted into its folder as it starts,
              * which is too late for one it's handed on the way in: it gets the
              * real path instead. With saves sorted by the game's folder that
              * would be another save, so then it isn't offered at all. */
-            if (m->mount_title[0] && (m->by_content[0] || m->by_content[1] || m->in_content[0] || m->in_content[1])) continue;
+            if (!opens && m->mount_title[0] && (m->by_content[0] || m->by_content[1] || m->in_content[0] || m->in_content[1])) continue;
             str_copy(w.emulator, sizeof w.emulator, m->profile_id);
             str_copy(w.root, sizeof w.root, m->root);
             const char *system = detect_esde_for(m->romm_slugs);
@@ -156,7 +183,15 @@ static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_me
                 str_copy(w.id, sizeof w.id, m->profile_id);
                 str_copy(w.name, sizeof w.name, m->profile_name);
             }
-            const plat_game g = {.emulator = w.emulator, .root = w.root, .core = w.core};
+            if (m->console_games) {
+                if (!console_app(m, w.path, known, w.app, sizeof w.app)) continue;
+                snprintf(w.name, sizeof w.name, "the %s", plat_here());
+            } else if (opens) {
+                if (!emulator_app(m, w.app, sizeof w.app)) continue;
+                snprintf(w.name, sizeof w.name, "%s (pick it there)", m->profile_name);
+                w.opens = 1;
+            }
+            const plat_game g = {.emulator = w.emulator, .root = w.root, .core = w.core, .app = w.app};
             if (!plat_can_play(&g)) continue;
             if (any) return add_way(out, &k, &w) == 0;
             state_lock();
@@ -166,7 +201,7 @@ static int ways_of(const profile_map *maps, int n, int rom_id, int any, cores_me
         }
     int best = 0;
     for (int i = 1; i < k; i++)
-        if ((*out)[i].saved > (*out)[best].saved) best = i;
+        if (!(*out)[i].opens && (*out)[i].saved > (*out)[best].saved) best = i;
     for (int i = 0; i < k; i++)
         if (last[0] && !strcmp((*out)[i].id, last)) best = i;
     if (best > 0) {
@@ -194,7 +229,9 @@ cJSON *launch_ways(int rom_id) {
     for (int i = 0; i < k; i++) {
         cJSON *o = cJSON_CreateObject();
         cJSON_AddStringToObject(o, "id", ways[i].id);
-        cJSON_AddStringToObject(o, "name", ways[i].name);
+        /* The console's own games open in nothing: no name to show, unless there's a choice. */
+        cJSON_AddStringToObject(o, "name", k == 1 && ways[i].app[0] && !ways[i].opens ? "" : ways[i].name);
+        if (ways[i].opens) cJSON_AddTrueToObject(o, "opens");
         cJSON_AddItemToArray(out, o);
     }
     free(ways);
@@ -210,7 +247,10 @@ void launch_mark(cJSON *games) {
     cJSON *g;
     cJSON_ArrayForEach(g, games) {
         way *ways = NULL;
-        if (ways_of(maps, n, (int)jget_num(g, "id", 0), 1, &memo, &ways) > 0) cJSON_AddTrueToObject(g, "play");
+        if (ways_of(maps, n, (int)jget_num(g, "id", 0), 1, &memo, &ways) > 0) {
+            cJSON_AddTrueToObject(g, "play");
+            if (ways[0].opens) cJSON_AddStringToObject(g, "opens", ways[0].name);
+        }
         free(ways);
     }
     profiles_free(maps);
@@ -288,7 +328,7 @@ static void collect_discs(const char *top, const char *dir, int depth, discs *d,
 static void discs_in(const way *w, discs *d) {
     int rank = 0;
     memset(d, 0, sizeof *d);
-    if (!dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
+    if (w->app[0] || !dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
     collect_discs(w->path, w->path, 0, d, &rank);
     qsort(d->rel, (size_t)d->n, sizeof d->rel[0], rel_cmp);
 }
@@ -378,7 +418,7 @@ static void file_to_open(const way *w, const char *disc, char *out, size_t n) {
     char best[PATH_MAX_LEN] = "";
     int rank = 0;
     str_copy(out, n, w->path);
-    if (!dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
+    if (w->app[0] || !dir_exists(w->path) || !strcmp(w->system, "dos") || !strcmp(w->system, "scummvm")) return;
     if (disc[0] && strcmp(disc, "all") != 0) {
         path_join(out, n, w->path, disc);
         return;
@@ -510,7 +550,7 @@ static void *launch_thread(void *arg) {
         if (gameid_vita(j->w.path, apps, vita, sizeof vita, NULL, 0) < 0) vita[0] = 0;
     }
     const plat_game g = {.emulator = j->w.emulator, .name = j->w.name, .root = j->w.root, .core = j->w.core,
-                         .cores_dir = j->w.cores_dir, .system = j->w.system, .path = file, .title_id = vita};
+                         .cores_dir = j->w.cores_dir, .system = j->w.system, .path = file, .title_id = vita, .app = j->w.app};
     cJSON *run = cJSON_CreateObject();
     int rc = -1;
     /* The saves took a while, and starting a game closes what's open. */

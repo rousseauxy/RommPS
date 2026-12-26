@@ -549,12 +549,18 @@ static int takes_games(const char *root) {
     return takes;
 }
 
-int plat_can_play(const plat_game *g) { return !g || (retroarch_title(g) && takes_games(g->root)); }
+static int opens_app(const plat_game *g) { return g->app && console_valid_title_id(g->app); }
+
+int plat_can_play(const plat_game *g) { return !g || opens_app(g) || (retroarch_title(g) && takes_games(g->root)); }
 
 int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
     (void)run;
     const char *title = retroarch_title(g), *path = g->path;
     char content[PATH_MAX_LEN];
+    if (opens_app(g)) {
+        char *none[] = {NULL};
+        return open_title(g->app, none, err, en);
+    }
     if (!title) {
         snprintf(err, (size_t)en, "only RetroArch can be handed a game on this console");
         return -1;

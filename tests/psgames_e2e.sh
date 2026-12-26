@@ -191,6 +191,17 @@ for _ in $(seq 1 80); do [[ "$(job 732)" == done* ]] && break; sleep 0.25; done
 [[ "$(tail -2 "$T/data/installs" | sed "s|$T/games/PS4/Third \[CUSA00902\]/||" | tr '\n' ' ')" == "UP0001-CUSA00902_00-THIRD00000000000-A0100-V0100.pkg UP0001-CUSA00902_00-THIRD00000000000-A0101-V0105.pkg " ]] \
   || fail "a folder's packages must go over game first: $(cat "$T/data/installs")"
 
+echo "9b. Play opens a game the console has installed as the app it is"
+play() { curl -sf "$API/api/installed?limit=5000&play=1" | python3 -c "import json,sys; print([i.get('play') for i in json.load(sys.stdin) if i['id'] == $1])"; }
+[[ "$(play 730)" == "[True]" ]] || fail "an installed game can be played: $(play 730)"
+[[ "$(curl -sf "$API/api/roms/730/on_console" | python3 -c "import json,sys; print([w['name'] for w in json.load(sys.stdin)['play']])")" == "['']" ]] || fail "the console's own game opens in nothing worth a name"
+rm -f "$T/data/played.json"; post /api/launch '{"rom_id":730}' >/dev/null
+for _ in $(seq 1 60); do [[ -e "$T/data/played.json" ]] && break; sleep 0.5; done
+[[ "$(python3 -c "import json; print(json.load(open('$T/data/played.json'))['app'])")" == CUSA00900 ]] || fail "opened: $(cat "$T/data/played.json" 2>&1)"
+[[ "$(play 740)" == "[None]" ]] || fail "a game folder the console doesn't have as an app: $(play 740)"
+mkdir -p "$T/apps/PPSA01325"; touch "$T/apps/PPSA01325/mount.lnk"
+[[ "$(play 740)" == "[True]" ]] || fail "a game folder ShadowMountPlus put on the home screen: $(play 740)"
+
 echo "10. a deleted game comes off ShadowMountPlus's list; the user's lines and the other game stay"
 post /api/delete '{"rom_id":741}' >/dev/null
 [[ ! -e "$T/games/PS5/Plain Game.ffpkg" ]] || fail "the disk image wasn't deleted"

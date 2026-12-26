@@ -9,9 +9,13 @@
 
 #include "cJSON.h"
 
-/* [{"id", "name"}], the best first; empty when nothing here can start it. */
+/* [{"id", "name"}], the best first; empty when nothing here can start it.
+ * One of the console's own games starts as the app it is, once installed.
+ * "opens": true is an emulator that can't be handed a game: it opens, and the
+ * game is picked in there. */
 cJSON *launch_ways(int rom_id);
-/* Adds "play": true to each of a list's games ("id") that has a way. Nothing
+/* Adds "play": true to each of a list's games ("id") that has a way, and
+ * "opens" (its name) when the best only opens the emulator. Nothing
  * on a machine where the service can't start them itself (the Deck's app does). */
 void launch_mark(cJSON *games);
 

@@ -2156,6 +2156,8 @@ class RommPS final : public app::Concept
                 const std::vector<rommps::App::Way> &ways = app_.ways(play_rom());
                 const std::size_t w = static_cast<std::size_t>(way_);
                 const bool more = ways.size() > 1;
+                // The console's own games open in nothing, so there's no name under Play.
+                const bool named = more || (!ways.empty() && !ways[0].name.empty());
                 if (!ways.empty())
                     ui::text(list, fonts.regular,
                              context_.fonts.regular.font->fit(ways[w < ways.size() ? w : 0].name, 18, more ? 350 : 400),
@@ -2165,7 +2167,7 @@ class RommPS final : public app::Concept
                     list.triangle({ax + 460 - 62, y + 31, 10, 10}, ink, 0.0f, -1.5708f);
                     list.triangle({ax + 460 - 42, y + 31, 10, 10}, ink, 0.0f, 1.5708f);
                 }
-                ui::text(list, fonts.semibold, a.label, label_x, y + 34, 26, ink);
+                ui::text(list, fonts.semibold, a.label, label_x, y + (named ? 34 : 46), 26, ink);
                 continue;
             }
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(a.label, 26, 400), label_x, y + 46, 26, ink);

@@ -1418,8 +1418,11 @@ function loadFavorites() {
   }).catch(function () { state.fav = {}; state.favId = ""; });
 }
 // Playing one here: where the service can start games itself (RetroArch's on a PS5).
-function playButton(g) { return (state.play || {})[g.id] ? '<button class="primary" data-play="' + g.id + '" data-name="' + esc(g.name || "") + '">Play</button> ' : ""; }
-function playMark(list) { state.play = {}; list.forEach(function (g) { if (g.play) state.play[g.id] = 1; }); }
+function playButton(g) {
+  var how = (state.play || {})[g.id];
+  return how ? '<button class="primary" data-play="' + g.id + '" data-name="' + esc(g.name || "") + '"' + (how === 1 ? ">Play" : ' title="' + esc(how) + '">Open emulator') + "</button> " : "";
+}
+function playMark(list) { state.play = {}; list.forEach(function (g) { if (g.play) state.play[g.id] = g.opens || 1; }); }
 function play(b) {
   var name = b.dataset.name, tries = 0;
   b.disabled = true;

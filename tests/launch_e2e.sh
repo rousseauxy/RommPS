@@ -116,4 +116,26 @@ rm -f "$T/data/played.json"; post /api/launch '{"rom_id":721,"disc":"all"}' >/de
 [[ "$(played)" == *"/Two Discs.m3u" ]] || fail "all of them: the playlist: $(played)"
 code=$(curl -s -o "$T/out" -w '%{http_code}' -X POST "$API/api/launch" -d '{"rom_id":721,"disc":"../../data/config.json"}')
 [[ "$code" == 409 ]] || fail "a path from outside the game: $code $(cat "$T/out")"
+echo "8. an emulator that can't be handed a game opens instead, after all that can"
+rm -f "$T/data/foreground" "$T/data/played.json"
+python3 - "$T" <<'PY'
+import json, sys
+t = sys.argv[1]; c = json.load(open(t + "/data/config.json"))
+c["profiles"].append({"id": "otheremu", "name": "OtherEmu", "enabled": True, "root": t + "/other", "rom_dir": t + "/RetroArch/content/{platform}",
+  "save_dir": t + "/other/saves", "extra": True, "platforms": [{"romm": ["nds"], "dir": "nds"}, {"romm": ["gb"], "dir": "gb"}]})
+json.dump(c, open(t + "/data/config.json", "w"))
+json.dump([{"id": "otheremu", "name": "OtherEmu", "title_ids": ["PPSA55555"], "detect": []}], open(t + "/catalog.json", "w"))
+PY
+kill %2; wait %2 2>/dev/null || true
+start() { ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/apps" ROMM_SYNC_FS_ROOTS="$T" ROMM_SYNC_CATALOG="$T/catalog.json" \
+  ROMM_SYNC_APP_INSTALLED=1 ROMM_SYNC_RETRY_SEC=1 "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 & }
+start; for _ in $(seq 1 60); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.25; done
+names() { get "/api/roms/$1/on_console" "[(w['name'], w.get('opens', False)) for w in d['play']]"; }
+[[ "$(names 731)" == "[]" ]] || fail "its app isn't installed: $(names 731)"
+mkdir -p "$T/apps/PPSA55555"
+touch "$T/apps/PPSA55555/mount.lnk"
+[[ "$(names 731)" == "[('OtherEmu (pick it there)', True)]" ]] || fail "the emulator that opens: $(names 731)"
+[[ "$(names 711)" == *"), ('OtherEmu (pick it there)', True)]" ]] || fail "it goes after the cores: $(names 711)"
+post /api/launch '{"rom_id":731}' >/dev/null; sleep 0.3; launched started
+[[ "$(python3 -c "import json; print(json.load(open('$T/data/played.json'))['app'])")" == PPSA55555 ]] || fail "opened: $(cat "$T/data/played.json")"
 echo OK

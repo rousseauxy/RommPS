@@ -178,6 +178,8 @@ typedef struct {
     const char *system;           /* ES-DE's name for it ("snes") */
     const char *path;
     const char *title_id;         /* a PS Vita game's */
+    const char *app;              /* the console's app to open instead, by its title id: one of its
+                                   * own games, or an emulator that can't be handed one; "" for none */
 } plat_game;
 
 /* Whether this emulator can be handed a game here; NULL: whether any can. */

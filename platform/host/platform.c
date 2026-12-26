@@ -203,7 +203,7 @@ int plat_launch_elf(const void *elf, size_t len) {
 }
 
 /* RetroArch and nothing else, as on the PS5. */
-int plat_can_play(const plat_game *g) { return !g || g->core[0]; }
+int plat_can_play(const plat_game *g) { return !g || g->core[0] || (g->app && g->app[0]); }
 
 int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
     (void)run;
@@ -220,6 +220,7 @@ int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
     cJSON_AddStringToObject(j, "core", g->core);
     cJSON_AddStringToObject(j, "system", g->system);
     cJSON_AddStringToObject(j, "path", g->path);
+    if (g->app && g->app[0]) cJSON_AddStringToObject(j, "app", g->app);
     char *txt = cJSON_PrintUnformatted(j);
     path_join(p, sizeof p, g_data, "played.json");
     const int rc = txt ? write_file_atomic(p, txt, strlen(txt)) : -1;
