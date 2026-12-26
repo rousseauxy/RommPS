@@ -863,6 +863,11 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     return -1;
 }
 
+int64_t plat_install_room(int ps5) {
+    (void)ps5;
+    return -1;
+}
+
 /* RommDeck, which install.sh puts beside this program's copy. */
 int plat_app_installed(void) {
     char p[PATH_MAX_LEN];

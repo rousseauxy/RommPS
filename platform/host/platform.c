@@ -193,6 +193,16 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     return 0;
 }
 
+int64_t plat_install_room(int ps5) {
+    char p[PATH_MAX_LEN];
+    (void)ps5;
+    path_join(p, sizeof p, g_data, "install_room");
+    char *s = read_file(p, NULL);
+    const int64_t room = s ? strtoll(s, NULL, 10) : -1;
+    free(s);
+    return room;
+}
+
 int plat_app_installed(void) {
     const char *e = getenv("ROMM_SYNC_APP_INSTALLED");
     return e && *e == '1';

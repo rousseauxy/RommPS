@@ -4,6 +4,7 @@
 #define ROMM_PLATFORM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cJSON.h"
 
@@ -158,6 +159,12 @@ void plat_app_version(char *out, size_t n);
  * Host: adds the path to <data>/installs and where the installer would fetch
  * it from to <data>/offers ("<url> <path>") when that's there, or fails with what <data>/install_fail says. */
 int plat_install_package(const char *path, const char *name, char *err, size_t en);
+
+/* The most room, in bytes, on any one storage the console can install to: a
+ * PS5 game (ps5) doesn't go on USB storage. Which one it picks is a setting
+ * we don't read, so this is what an install can have at best. -1 when unknown.
+ * Host: what <data>/install_room says. */
+int64_t plat_install_room(int ps5);
 
 /* Uninstalls one of the console's own games by its title id ("CUSA01728"):
  * the game goes, its saves stay. 0, or -1 with why in err (also where there's

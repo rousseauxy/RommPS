@@ -1086,9 +1086,23 @@ static int install_packages(job *j, const char *game, const char *name, char *er
     qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
     /* The console's installer throws out the copy it has before it reads the
      * new one, and when it then turns the new one down the user has neither. */
-    char have[16];
+    char have[16] = "";
     if (n > 0 && gameid_ps4(pkgs[0], have, sizeof have) == 0 && detect_app_installed(have)) {
         snprintf(err, en, "%s is installed already: uninstall it first", have);
+        free(pkgs);
+        return -1;
+    }
+    /* The console takes a package it has no room for, and only gives up on it
+     * later, where we don't see it. */
+    int64_t need = 0;
+    for (int i = 0; i < n; i++) {
+        const int64_t size = file_size(pkgs[i]);
+        if (size > 0) need += size;
+    }
+    const int64_t room = n > 0 ? plat_install_room(!strncmp(have, "PPSA", 4)) : -1;
+    if (room >= 0 && need > room) {
+        snprintf(err, en, "it needs %.1f GB to install, and the %s has %.1f GB free at most", (double)need / 1e9,
+                 plat_here(), (double)room / 1e9);
         free(pkgs);
         return -1;
     }

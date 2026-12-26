@@ -251,4 +251,18 @@ while read -r url path; do
   curl -sf "$url" | cmp -s - "$path" || fail "the console can't fetch $(basename "$path") any more"
 done < "$T/data/offers"
 
+echo "16. a package there's no room for isn't handed over, and says why; with room it is"
+admin rom '{"id":735,"platform_id":73,"name":"Sixth","fs_name":"Sixth [CUSA00905].pkg"}'
+[[ "$(item 73 735 69)" == "False True None" ]] || fail "a package that's not here: $(item 73 735 69)"
+echo 1 > "$T/data/install_room"
+post /api/download '{"rom_id":735,"name":"Sixth"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 735)" == error* ]] && break; sleep 0.25; done
+[[ "$(job 735)" == "error|Downloaded, but not installed: it needs "*" GB free at most" ]] || fail "no room must say so: $(job 735)"
+[[ -f "$T/games/PS4/Sixth [CUSA00905].pkg" ]] || fail "the package must stay when there's no room to install it"
+! grep -q CUSA00905 "$T/data/installs" || fail "a package there's no room for went to the console's installer"
+stat -c %s "$T/games/PS4/Sixth [CUSA00905].pkg" > "$T/data/install_room"
+post /api/install '{"rom_id":735}' >/dev/null || fail "a package that just fits must install"
+[[ "$(tail -1 "$T/data/installs")" == "$T/games/PS4/Sixth [CUSA00905].pkg" ]] || fail "Install didn't hand the package over: $(cat "$T/data/installs")"
+rm "$T/data/install_room"
+
 echo PASS

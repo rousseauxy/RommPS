@@ -199,6 +199,8 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     return -1;
 }
 
+int64_t plat_install_room(int ps5) { (void)ps5; return -1; }
+
 int plat_is_mount(const char *path) { (void)path; return 0; }
 
 void plat_mounts_set(const plat_mount *mounts, int n) { (void)mounts; (void)n; }

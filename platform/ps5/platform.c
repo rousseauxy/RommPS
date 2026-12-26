@@ -19,6 +19,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <sys/param.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 
 #include <ps5/kernel.h>
@@ -473,6 +475,21 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     }
     LOGI("%s: handed to the console's installer as %s", path, info.content_id[0] ? info.content_id : "a package");
     return 0;
+}
+
+int64_t plat_install_room(int ps5) {
+    /* The console's own, the M.2 drive, USB extended storage. One that isn't
+     * there reads as the small system disk its folder is on. */
+    static const char *const at[] = {"/user", "/mnt/ext1", "/mnt/ext0"};
+    int64_t most = -1;
+    for (int i = 0; i < (ps5 ? 2 : 3); i++) {
+        struct statfs s;
+        if (statfs(at[i], &s) != 0) continue;
+        const int64_t room = (int64_t)s.f_bavail * (int64_t)s.f_bsize;
+        LOGD("room to install on %s (%s): %lld MB", at[i], s.f_mntonname, (long long)(room / 1000000));
+        if (room > most) most = room;
+    }
+    return most;
 }
 
 /* What's in front closes first: only a new process gets arguments, and the
