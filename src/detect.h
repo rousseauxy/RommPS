@@ -23,6 +23,8 @@ int detect_core_apart(const char *system, const char *corename);
 /* Whether the console has the app with that title id installed (/user/app,
  * extended storage too). */
 int detect_app_installed(const char *title_id);
+/* The folder of apps it's in ("/mnt/ext1/user/app"), or 0. */
+int detect_app_dir(const char *title_id, char *out, size_t n);
 
 /* The package the console installed a game from (<apps>/<title id>/app.pkg):
  * its size and when it was last written, or -1 when there's none. */

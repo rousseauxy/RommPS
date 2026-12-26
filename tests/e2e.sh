@@ -59,7 +59,7 @@ printf 'corename = "LRPS2"\ndatabase = "Sony - PlayStation 2"\n' > "$HB/cores/pc
 echo '{"titleId":"PPSA12345","localizedParameters":{"defaultLanguage":"en-US","en-US":{"titleName":"RetroArch"}}}' > "$HB/sce_sys/param.json"
 # A standalone SNES emulator from a test catalog, "installed" as TEST00001;
 # and one for a system that keeps no saves, installed only for its own test.
-mkdir -p "$T/apps/TEST00001" "$T/snesemu"
+mkdir -p "$T/apps/TEST00001" "$T/snesemu"; touch "$T/apps/TEST00001/app.json"
 cat > "$T/catalog.json" <<EOF
 [{"id": "testsnes", "name": "Test SNES", "title_ids": ["TEST00001"],
   "profile": {"root": "$T/snesemu", "rom_dir": "{root}/roms", "save_dir": "{root}/saves", "state_dir": "{root}/states",
@@ -3124,7 +3124,7 @@ grep -q "not offering Ghost-like" "$D6/daemon.log" || fail "a folder holding onl
 grep -q "detected Ghost-like" "$D6/daemon.log" && fail "a folder holding only RommPS's must not say its emulator is there"
 grep -q "detected Kept-like" "$D6/daemon.log" || fail "a folder with the emulator's own files says it's there, another's folder in it or not"
 # With its app installed it's there, whatever its folder holds.
-mkdir -p "$T/apps/TEST00031"
+mkdir -p "$T/apps/TEST00031"; touch "$T/apps/TEST00031/app.json"
 sixth
 grep -q "detected Ghost-like (TEST00031)" "$D6/daemon.log" || fail "an emulator whose app is installed must be found"
 rm -r "$T/apps/TEST00031"
@@ -3581,7 +3581,7 @@ cat.append({"id": "nosaves", "name": "No Saves", "title_ids": ["TEST00039"],
 json.dump(cat, open(sys.argv[1], "w"))
 PY
 SV=$(st "s['server_url']")
-mkdir -p "$T/apps/TEST00039" "$T/nosaves/roms" "$T/nosaves/saves"
+mkdir -p "$T/apps/TEST00039" "$T/nosaves/roms" "$T/nosaves/saves"; touch "$T/apps/TEST00039/app.json"
 echo ROM > "$T/nosaves/roms/Pitfall (USA).a26"; echo not-a-save > "$T/nosaves/saves/Pitfall (USA).srm"
 curl -skf -X POST "$SV/_admin/platform" -d '{"id":139,"slug":"atari2600","name":"Atari 2600"}' >/dev/null
 curl -skf -X POST "$SV/_admin/rom" -d '{"id":1390,"platform_id":139,"name":"Pitfall","fs_name":"Pitfall (USA).a26"}' >/dev/null

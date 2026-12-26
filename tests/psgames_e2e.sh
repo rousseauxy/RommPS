@@ -158,6 +158,8 @@ import json,sys; g=[i for i in json.load(sys.stdin)['items'] if i['id'] == $2][0
 [[ "$(item 73 730)" == "True True False" ]] || fail "a package that's down and not installed yet: $(item 73 730)"
 [[ "$(item 74 740)" == "True None None" && "$(item 74 741)" == "True None None" ]] || fail "a game folder or a disk image is no package: $(item 74 740) / $(item 74 741)"
 mkdir -p "$T/apps/CUSA00900"
+[[ "$(item 73 730)" == "True True False" ]] || fail "the empty folder the console leaves is no installed game: $(item 73 730)"
+touch "$T/apps/CUSA00900/app.json"
 [[ "$(item 73 730)" == "True True True" ]] || fail "a package the console installed must say so: $(item 73 730)"
 sent=$(wc -l < "$T/data/installs")
 r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":730}')
@@ -232,7 +234,7 @@ post /api/delete '{"rom_id":730}' >/dev/null || fail "an installed game must del
 echo "14. a game the console already has installed is one of the library's installed games"
 admin rom '{"id":733,"platform_id":73,"name":"Fourth","fs_name":"Fourth [CUSA00903].pkg"}'
 [[ "$(item 73 733 66)" == "False True None" ]] || fail "a package that's neither here nor installed: $(item 73 733 66)"
-mkdir -p "$T/apps/CUSA00903"
+mkdir -p "$T/apps/CUSA00903"; touch "$T/apps/CUSA00903/app.json"
 [[ "$(item 73 733 67)" == "True True True" ]] || fail "a game installed on the console must read as installed: $(item 73 733 67)"
 [[ -f "$T/games/PS4/Fourth [CUSA00903].pkg" && ! -s "$T/games/PS4/Fourth [CUSA00903].pkg" ]] || fail "an installed game gets its empty file: $(ls -la "$T/games/PS4")"
 [[ ! -s "$T/data/installs" || "$(grep -c Fourth "$T/data/installs")" == 0 ]] || fail "a game that's installed already was installed again"

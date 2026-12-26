@@ -445,24 +445,45 @@ static cJSON *mednafen_candidate(const char *root) {
     return c;
 }
 
+/* The console keeps an empty folder for games it had once, or has on another
+ * drive: only one with something in it is an app. */
+static int app_folder(const char *path) {
+    DIR *d = opendir(path);
+    struct dirent *de;
+    int any = 0;
+    while (d && !any && (de = readdir(d))) any = strcmp(de->d_name, ".") != 0 && strcmp(de->d_name, "..") != 0;
+    if (d) closedir(d);
+    return any;
+}
+
 /* Installed apps live in /user/app/<title id>, or the same on extended storage.
  * ROMM_SYNC_APP_DIRS (comma separated) replaces the list, for tests. */
-static int app_installed(const char *title_id) {
+static void app_dirs(char *out, size_t n) {
     const char *env = getenv("ROMM_SYNC_APP_DIRS");
+    str_copy(out, n, env && *env ? env : "/user/app,/mnt/ext0/user/app,/mnt/ext1/user/app");
+}
+
+int detect_app_dir(const char *title_id, char *out, size_t n) {
     char dirs[PATH_MAX_LEN], p[PATH_MAX_LEN], *save = NULL;
-    str_copy(dirs, sizeof dirs, env && *env ? env : "/user/app,/mnt/ext0/user/app,/mnt/ext1/user/app");
+    app_dirs(dirs, sizeof dirs);
     for (char *d = strtok_r(dirs, ",", &save); d; d = strtok_r(NULL, ",", &save)) {
         path_join(p, sizeof p, d, title_id);
-        if (dir_exists(p)) return 1;
+        if (!app_folder(p)) continue;
+        str_copy(out, n, d);
+        return 1;
     }
     return 0;
 }
 
+static int app_installed(const char *title_id) {
+    char dir[PATH_MAX_LEN];
+    return detect_app_dir(title_id, dir, sizeof dir);
+}
+
 int64_t detect_app_package(const char *title_id, time_t *mtime) {
-    const char *env = getenv("ROMM_SYNC_APP_DIRS");
     char dirs[PATH_MAX_LEN], p[PATH_MAX_LEN + 32], *save = NULL;
     if (!title_id || !title_id[0]) return -1;
-    str_copy(dirs, sizeof dirs, env && *env ? env : "/user/app,/mnt/ext0/user/app,/mnt/ext1/user/app");
+    app_dirs(dirs, sizeof dirs);
     for (char *d = strtok_r(dirs, ",", &save); d; d = strtok_r(NULL, ",", &save)) {
         struct stat st;
         snprintf(p, sizeof p, "%s/%s/app.pkg", d, title_id);
