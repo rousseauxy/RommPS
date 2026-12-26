@@ -294,6 +294,14 @@ printf '%s done\n' "$(basename "$P2")" > "$T/data/install_state" # the console f
 settle_wait 742
 [[ -f "$P1" && ! -s "$P1" && -f "$P2" && ! -s "$P2" ]] || fail "every package is in, so they go: $(ls -laR "$G")"
 [[ "$(row 742)" == "True True None" ]] || fail "it's installed: $(row 742)"
+bytes() { curl -sf "$API/api/installed?limit=5000" | python3 -c "import json,sys; print([(int(i['size']), 'app' in i) for i in json.load(sys.stdin) if i['id'] == $1])"; }
+mkdir -p "$T/patch/PPSA00907" "$T/addcont/PPSA00907/ADDON00000000001"
+head -c 5000 /dev/zero > "$T/apps/PPSA00907/app.pkg"; head -c 300 /dev/zero > "$T/patch/PPSA00907/patch.pkg"
+head -c 20 /dev/zero > "$T/addcont/PPSA00907/ADDON00000000001/ac.pkg"
+[[ "$(bytes 742)" == "[(5320, False)]" ]] || fail "its size is the installed game's, not the emptied packages': $(bytes 742)"
+mkdir -p "$G/a/b/c/d/e/f"; head -c 7000 /dev/zero > "$G/a/b/c/d/e/f/deep.bin"
+[[ "$(bytes 742)" == "[(12320, False)]" ]] || fail "files far down count too: $(bytes 742)"
+rm -r "$G/a"
 
 echo "18. gone from the console: the emptied files go, a drive that isn't there is no reason to"
 mv "$T/apps" "$T/apps.away"; settle_wait 742

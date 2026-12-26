@@ -494,6 +494,33 @@ int64_t detect_app_package(const char *title_id, time_t *mtime) {
     return -1;
 }
 
+int64_t detect_app_size(const char *title_id) {
+    char dirs[PATH_MAX_LEN], p[PATH_MAX_LEN + 64], *save = NULL;
+    int64_t sum = 0, size;
+    if (!title_id || !title_id[0]) return 0;
+    app_dirs(dirs, sizeof dirs);
+    for (char *d = strtok_r(dirs, ",", &save); d; d = strtok_r(NULL, ",", &save)) {
+        snprintf(p, sizeof p, "%s/%s/app.pkg", d, title_id);
+        if ((size = file_size(p)) > 0) sum += size;
+        /* Updates and add-ons are in folders of their own beside "app". */
+        char *cut = strrchr(d, '/');
+        if (!cut) continue;
+        *cut = 0;
+        snprintf(p, sizeof p, "%s/patch/%s/patch.pkg", d, title_id);
+        if ((size = file_size(p)) > 0) sum += size;
+        snprintf(p, sizeof p, "%s/addcont/%s", d, title_id);
+        DIR *a = opendir(p);
+        const struct dirent *de;
+        while (a && (de = readdir(a))) {
+            if (de->d_name[0] == '.') continue;
+            snprintf(p, sizeof p, "%s/addcont/%s/%.32s/ac.pkg", d, title_id, de->d_name);
+            if ((size = file_size(p)) > 0) sum += size;
+        }
+        if (a) closedir(a);
+    }
+    return sum;
+}
+
 int detect_app_installed(const char *title_id) { return title_id && title_id[0] && app_installed(title_id); }
 
 /* The folder itself or anything in it. */

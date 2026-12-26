@@ -3464,7 +3464,8 @@ static void backfill_installed(void) {
 static double local_size(const char *path, int depth) {
     if (!dir_exists(path)) return (double)(file_size(path) > 0 ? file_size(path) : 0);
     double total = 0;
-    DIR *d = depth < 3 ? opendir(path) : NULL;
+    /* A game kept as a folder has most of its files far down; the limit is only for a link that loops. */
+    DIR *d = depth < 16 ? opendir(path) : NULL;
     struct dirent *de;
     while (d && (de = readdir(d))) {
         if (de->d_name[0] == '.') continue;
@@ -3518,6 +3519,9 @@ cJSON *library_installed(int limit) {
             cJSON_AddStringToObject(o, "addon", kind == SWITCHID_UPDATE ? "update" : "dlc");
         cJSON_AddNumberToObject(o, "played", played);
         cJSON_AddStringToObject(o, "path", e->string); /* sized below, off the lock */
+        /* Its packages are emptied: its size is the installed game's. */
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "installed_app")))
+            cJSON_AddStringToObject(o, "app", jget_str(e, "game_id", ""));
         cJSON_AddItemToArray(out, o);
     }
     state_unlock();
@@ -3540,8 +3544,10 @@ cJSON *library_installed(int limit) {
             int console = 0;
             for (int i = 0; i < nm && !console; i++) console = maps[i].console_games && !strcmp(maps[i].profile_id, of);
             if (console) package_state(all[k]);
-            cJSON_AddNumberToObject(all[k], "size", local_size(jget_str(all[k], "path", ""), 0));
+            cJSON_AddNumberToObject(all[k], "size", local_size(jget_str(all[k], "path", ""), 0) +
+                                                        (double)detect_app_size(jget_str(all[k], "app", "")));
             cJSON_DeleteItemFromObjectCaseSensitive(all[k], "path");
+            cJSON_DeleteItemFromObjectCaseSensitive(all[k], "app");
             cJSON_AddItemToArray(sorted, all[k]);
         } else {
             cJSON_Delete(all[k]);

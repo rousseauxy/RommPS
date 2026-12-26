@@ -29,6 +29,9 @@ int detect_app_dir(const char *title_id, char *out, size_t n);
 /* The package the console installed a game from (<apps>/<title id>/app.pkg):
  * its size and when it was last written, or -1 when there's none. */
 int64_t detect_app_package(const char *title_id, time_t *mtime);
+/* What an installed package takes on the console, its update and add-ons
+ * with it; 0 when it isn't there. */
+int64_t detect_app_size(const char *title_id);
 
 
 /* The built-in emulator catalog entry with this id (emulators.json), or NULL.
