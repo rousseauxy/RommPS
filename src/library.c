@@ -1078,10 +1078,11 @@ static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], 
  * named ("...-A0100-V0100" before "-A0101-V0105"), and the console sorts
  * out the rest. How many it took; 0 for a game with no package in it; -1
  * with why when the console turned one down. j, when given, shows it. */
-static int install_packages(job *j, const char *game, const char *name, char *err, size_t en) {
+static int hand_packages(job *j, const char *game, const char *name, char *err, size_t en) {
     char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES);
     int n = 0, rc = 0;
     if (!pkgs) return 0;
+    cJSON *tasks = cJSON_CreateArray(); /* what the console calls each, to ask after it (library_settle_installs) */
     packages_in(game, 0, pkgs, &n);
     qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
     /* The console's installer throws out the copy it has before it reads the
@@ -1089,6 +1090,7 @@ static int install_packages(job *j, const char *game, const char *name, char *er
     char have[16] = "";
     if (n > 0 && gameid_ps4(pkgs[0], have, sizeof have) == 0 && detect_app_installed(have)) {
         snprintf(err, en, "%s is installed already: uninstall it first", have);
+        cJSON_Delete(tasks);
         free(pkgs);
         return -1;
     }
@@ -1103,8 +1105,15 @@ static int install_packages(job *j, const char *game, const char *name, char *er
     if (room >= 0 && need > room) {
         snprintf(err, en, "it needs %.1f GB to install, and the %s has %.1f GB free at most", (double)need / 1e9,
                  plat_here(), (double)room / 1e9);
+        cJSON_Delete(tasks);
         free(pkgs);
         return -1;
+    }
+    /* What an earlier try left says nothing about this one. */
+    if (n > 0) {
+        state_lock();
+        cJSON_DeleteItemFromObjectCaseSensitive(state_entry("roms", game), "installing");
+        state_unlock();
     }
     for (int i = 0; i < n && rc >= 0; i++) {
         if (j) {
@@ -1113,17 +1122,63 @@ static int install_packages(job *j, const char *game, const char *name, char *er
             else str_copy(j->note, sizeof j->note, "Installing");
             pthread_mutex_unlock(&g_q_lock);
         }
-        rc = plat_install_package(pkgs[i], n > 1 ? path_basename(pkgs[i]) : name, err, en) == 0 ? rc + 1 : -1;
+        char task[96] = "";
+        const char *shown = n > 1 ? path_basename(pkgs[i]) : name;
+        rc = plat_install_package(pkgs[i], shown, task, sizeof task, err, en) == 0 ? rc + 1 : -1;
+        cJSON *t = cJSON_CreateObject();
+        jset_str(t, "file", pkgs[i]);
+        jset_str(t, "task", task);
+        cJSON_AddItemToArray(tasks, t);
     }
     free(pkgs);
     if (rc > 0) {
         state_lock();
         cJSON *e = state_entry("roms", game);
-        if (e) jset_num(e, "install_sent", (double)time(NULL));
+        if (e) {
+            jset_num(e, "install_sent", (double)time(NULL));
+            cJSON_DeleteItemFromObjectCaseSensitive(e, "install_error");
+            cJSON_DeleteItemFromObjectCaseSensitive(e, "installing");
+            cJSON_AddItemToObject(e, "installing", tasks);
+            tasks = NULL;
+        }
         state_save();
         state_unlock();
         LOGI("%s: %d package%s handed to the console to install", name, rc, rc == 1 ? "" : "s");
     }
+    cJSON_Delete(tasks);
+    return rc;
+}
+
+/* The games whose packages are being handed over now. */
+typedef struct handing {
+    const char *game;
+    struct handing *next;
+} handing;
+static handing *g_handing;
+static pthread_mutex_t g_handing_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int install_packages(job *j, const char *game, const char *name, char *err, size_t en) {
+    handing me = {.game = game};
+    int twice = 0;
+    pthread_mutex_lock(&g_handing_lock);
+    for (const handing *h = g_handing; h; h = h->next) twice |= !strcmp(h->game, game);
+    if (!twice) {
+        me.next = g_handing;
+        g_handing = &me;
+    }
+    pthread_mutex_unlock(&g_handing_lock);
+    if (twice) {
+        snprintf(err, en, "the %s is installing it already", plat_here());
+        return -1;
+    }
+    const int rc = hand_packages(j, game, name, err, en);
+    pthread_mutex_lock(&g_handing_lock);
+    for (handing **h = &g_handing; *h; h = &(*h)->next)
+        if (*h == &me) {
+            *h = me.next;
+            break;
+        }
+    pthread_mutex_unlock(&g_handing_lock);
     return rc;
 }
 
@@ -1324,13 +1379,155 @@ static int package_here(int rom_id, char *path, size_t pn, int *app) {
  * "Finished" is the console's copy at the package's size, and the console
  * having fetched all of it from us and gone quiet; after a restart, which
  * forgets what was fetched, its copy untouched for half an hour. One file
- * a game: a folder of packages (a game and its update) keeps them. */
+ * a game. A console that says how each install stands (plat_install_state)
+ * settles folders of packages too: settle_tasks. */
 #define INSTALL_QUIET_SEC 20
 #define INSTALL_STALE_SEC 1800
-void library_settle_installs(void) {
-    typedef struct { char path[PATH_MAX_LEN], id[16]; int stand_in; } sent;
+#define INSTALL_ASK_SEC 5
+
+/* The game's packages emptied, its record saying it's installed. */
+static void settled(const char *game, const char *id) {
+    char dir[PATH_MAX_LEN] = "";
+    detect_app_dir(id, dir, sizeof dir);
+    state_lock();
+    cJSON *r = state_entry("roms", game);
+    if (r) {
+        jset_str(r, "game_id", id);
+        jset_str(r, "app_dir", dir);
+        cJSON_DeleteItemFromObjectCaseSensitive(r, "installing");
+        cJSON_DeleteItemFromObjectCaseSensitive(r, "installed_app");
+        cJSON_AddBoolToObject(r, "installed_app", 1);
+    }
+    state_unlock();
+}
+
+/* An install the console gave up on: said on the console, in the queue and
+ * with the game, whose packages stay for another try. */
+static void install_failed(const char *game, int rom_id, const char *name, const char *file, const char *why) {
+    LOGW("%s: %s wasn't installed: %s", name, path_basename(file), why);
+    state_lock();
+    cJSON *r = state_entry("roms", game);
+    if (r) {
+        cJSON_DeleteItemFromObjectCaseSensitive(r, "installing");
+        jset_str(r, "install_error", why);
+    }
+    state_unlock();
+    pthread_mutex_lock(&g_q_lock);
+    for (job *j = g_jobs; j; j = j->next)
+        if (j->type == JOB_ROM && j->target_id == rom_id && j->status == JOB_DONE) {
+            j->status = JOB_ERROR;
+            snprintf(j->error, sizeof j->error, "Downloaded, but not installed: %s", why);
+        }
+    pthread_mutex_unlock(&g_q_lock);
+    plat_notify("%s: %s wasn't installed\n%s", plat_product(), name, why);
+}
+
+/* The installs the console was asked for, each looked after by its own task.
+ * Nothing is deleted before the console says every one of them is in, has
+ * stopped fetching from us and has the game: one that failed keeps them all. */
+static int settle_tasks(void) {
+    typedef struct { char path[PATH_MAX_LEN], name[256]; int rom_id; cJSON *tasks; } asked;
+    static double last;
+    asked *all = NULL;
+    int n = 0, changed = 0;
+    const cJSON *e;
+    if (last && mono_now() - last < INSTALL_ASK_SEC) return 0;
+    last = mono_now();
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms")) {
+        const cJSON *t = cJSON_GetObjectItemCaseSensitive(e, "installing");
+        asked *grown = cJSON_GetArraySize(t) > 0 ? realloc(all, sizeof *all * (size_t)(n + 1)) : NULL;
+        if (!grown) continue;
+        all = grown;
+        str_copy(all[n].path, sizeof all[n].path, e->string);
+        str_copy(all[n].name, sizeof all[n].name, jget_str(e, "name", path_basename(e->string)));
+        all[n].rom_id = (int)jget_num(e, "rom_id", 0);
+        all[n++].tasks = cJSON_Duplicate(t, 1);
+    }
+    state_unlock();
+    for (int i = 0; i < n; i++) {
+        asked *a = &all[i];
+        int left = 0, failed = 0, news = 0, here = 0;
+        cJSON *t;
+        cJSON_ArrayForEach(t, a->tasks) {
+            const char *file = jget_str(t, "file", "");
+            char why[160] = "";
+            time_t at = 0;
+            long long sent = 0;
+            /* Handed over in this run: not fetched yet, or fetched just now.
+             * "Done" before the first byte is an earlier install of the same. */
+            const int offered = web_offer_progress(file, &sent, &at) == 0;
+            const int waiting = offered && (sent <= 0 || time(NULL) - at < INSTALL_QUIET_SEC);
+            if (waiting) left++;
+            if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(t, "done"))) {
+                const install_state st = plat_install_state(jget_str(t, "task", ""), why, sizeof why);
+                if (st == INSTALL_FAILED) {
+                    install_failed(a->path, a->rom_id, a->name, file, why);
+                    failed = changed = 1;
+                    break;
+                }
+                /* Kept: the console forgets an install some time after it's done. */
+                if (st == INSTALL_DONE && !waiting) {
+                    news = 1;
+                    cJSON_AddTrueToObject(t, "done");
+                } else {
+                    left++;
+                }
+            }
+        }
+        if (!failed && news) {
+            state_lock();
+            cJSON *r = state_entry("roms", a->path);
+            if (cJSON_GetObjectItemCaseSensitive(r, "installing"))
+                cJSON_ReplaceItemInObjectCaseSensitive(r, "installing", cJSON_Duplicate(a->tasks, 1));
+            state_unlock();
+            changed = 1;
+        }
+        char id[16] = "", (*pkgs)[PATH_MAX_LEN] = failed || left ? NULL : malloc(sizeof *pkgs * MAX_PACKAGES);
+        if (pkgs) packages_in(a->path, 0, pkgs, &here);
+        /* A package that joined the folder since was never installed. */
+        if (here && here == cJSON_GetArraySize(a->tasks) && gameid_ps4(a->path, id, sizeof id) == 0 &&
+            detect_app_installed(id)) {
+            int emptied = 0;
+            cJSON_ArrayForEach(t, a->tasks) {
+                FILE *f = file_exists(jget_str(t, "file", "")) ? fopen(jget_str(t, "file", ""), "wb") : NULL;
+                if (!f) continue;
+                fclose(f);
+                emptied++;
+            }
+            LOGI("%s is installed (%s): the %s deleted", a->name, id,
+                 emptied == 1 ? "package it came from is" : "packages it came from are");
+            settled(a->path, id);
+            changed = 1;
+        }
+        free(pkgs);
+        cJSON_Delete(a->tasks);
+    }
+    free(all);
+    return changed;
+}
+
+/* What's left of an installed game's packages: the empty files, and the
+ * folders that held nothing else. */
+static void remove_emptied(const char *path) {
+    char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES);
+    int n = 0;
+    if (pkgs) packages_in(path, 0, pkgs, &n);
+    for (int i = 0; i < n; i++) {
+        if (file_size(pkgs[i]) != 0) continue;
+        remove_file(pkgs[i]);
+        for (char *cut; strlen(pkgs[i]) > strlen(path) && (cut = strrchr(pkgs[i], '/'));) {
+            *cut = 0;
+            if (rmdir(pkgs[i]) != 0) break;
+        }
+    }
+    free(pkgs);
+}
+
+static void settle_installs(void) {
+    typedef struct { char path[PATH_MAX_LEN], id[16], dir[128]; int stand_in; } sent;
     sent *all = NULL;
-    int n = 0, cap = 0, changed = 0;
+    int n = 0, cap = 0, changed = settle_tasks();
     const cJSON *e;
     state_lock();
     cJSON_ArrayForEach(e, state_section("roms")) {
@@ -1344,15 +1541,17 @@ void library_settle_installs(void) {
         }
         str_copy(all[n].path, sizeof all[n].path, e->string);
         str_copy(all[n].id, sizeof all[n].id, jget_str(e, "game_id", ""));
+        str_copy(all[n].dir, sizeof all[n].dir, jget_str(e, "app_dir", ""));
         all[n++].stand_in = stand_in;
     }
     state_unlock();
     for (int i = 0; i < n; i++) {
         sent *s = &all[i];
         if (s->stand_in) {
-            if (detect_app_installed(s->id)) continue;
+            /* Its drive not there (yet) isn't the game gone. */
+            if (detect_app_installed(s->id) || (s->dir[0] && !dir_exists(s->dir))) continue;
             LOGI("%s: uninstalled on the %s, so it's off the library's installed games", path_basename(s->path), plat_here());
-            if (file_size(s->path) == 0) remove_file(s->path);
+            remove_emptied(s->path);
             state_lock();
             cJSON_DeleteItemFromObjectCaseSensitive(state_section("roms"), s->path);
             state_unlock();
@@ -1373,14 +1572,7 @@ void library_settle_installs(void) {
         if (!f) continue;
         fclose(f);
         LOGI("%s is installed (%s): the package it came from is deleted", path_basename(s->path), s->id);
-        state_lock();
-        cJSON *r = state_entry("roms", s->path);
-        if (r) {
-            jset_str(r, "game_id", s->id);
-            cJSON_DeleteItemFromObjectCaseSensitive(r, "installed_app");
-            cJSON_AddBoolToObject(r, "installed_app", 1);
-        }
-        state_unlock();
+        settled(s->path, s->id);
         changed++;
     }
     free(all);
@@ -1390,6 +1582,91 @@ void library_settle_installs(void) {
         state_unlock();
         installed_changed();
     }
+}
+
+/* One at a time: lists, syncs and the main loop all ask. */
+void library_settle_installs(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (pthread_mutex_trylock(&lock) != 0) return;
+    settle_installs();
+    pthread_mutex_unlock(&lock);
+}
+
+/* Whether the console is still at work on the game's packages, fetching
+ * them from this run of ours (an earlier one's links are gone). */
+static int being_installed(const char *game) {
+    state_lock();
+    cJSON *tasks = cJSON_Duplicate(cJSON_GetObjectItemCaseSensitive(state_entry("roms", game), "installing"), 1), *t;
+    state_unlock();
+    int busy = 0;
+    cJSON_ArrayForEach(t, tasks) {
+        char why[160];
+        time_t at;
+        long long sent;
+        if (busy || web_offer_progress(jget_str(t, "file", ""), &sent, &at) != 0) continue;
+        busy = plat_install_state(jget_str(t, "task", ""), why, sizeof why) == INSTALL_BUSY;
+    }
+    cJSON_Delete(tasks);
+    return busy;
+}
+
+/* An install asked for by hand. The console takes seconds over each package,
+ * and whoever asked stops waiting for an answer (the app after 15 s), so
+ * past HANDOVER_WAIT_SEC the rest goes on by itself. */
+#define HANDOVER_WAIT_SEC 5
+typedef struct {
+    char game[PATH_MAX_LEN], name[256], err[256];
+    int rom_id, rc, done, left; /* left: nobody waits for the answer any more */
+} handover;
+static pthread_mutex_t g_handover_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_handover_done = PTHREAD_COND_INITIALIZER;
+
+static void *handover_thread(void *arg) {
+    handover *h = arg;
+    const int rc = install_packages(NULL, h->game, h->name, h->err, sizeof h->err);
+    pthread_mutex_lock(&g_handover_lock);
+    h->rc = rc;
+    h->done = 1;
+    const int left = h->left;
+    pthread_cond_broadcast(&g_handover_done);
+    pthread_mutex_unlock(&g_handover_lock);
+    if (!left) return NULL; /* the one who waits frees it */
+    if (rc < 0) {
+        install_failed(h->game, h->rom_id, h->name, h->game, h->err);
+        state_lock();
+        state_save();
+        state_unlock();
+    }
+    installed_changed();
+    free(h);
+    return NULL;
+}
+
+static int hand_over(const char *game, int rom_id, const char *name, char *err, size_t en) {
+    handover *h = calloc(1, sizeof *h);
+    if (!h) return -1;
+    str_copy(h->game, sizeof h->game, game);
+    str_copy(h->name, sizeof h->name, name);
+    h->rom_id = rom_id;
+    if (thread_start(handover_thread, h) != 0) {
+        free(h);
+        return install_packages(NULL, game, name, err, en) > 0 ? 0 : -1;
+    }
+    const double until = mono_now() + HANDOVER_WAIT_SEC;
+    pthread_mutex_lock(&g_handover_lock);
+    while (!h->done && mono_now() < until) {
+        struct timespec at;
+        clock_gettime(CLOCK_REALTIME, &at);
+        at.tv_sec++; /* a clock set meanwhile costs a look, not the wait */
+        pthread_cond_timedwait(&g_handover_done, &g_handover_lock, &at);
+    }
+    const int done = h->done, rc = h->rc;
+    if (!done) h->left = 1;
+    pthread_mutex_unlock(&g_handover_lock);
+    if (!done) return 0;
+    if (rc <= 0) str_copy(err, en, h->err);
+    free(h);
+    return rc > 0 ? 0 : -1;
 }
 
 int library_install_rom(int rom_id, char *err, int en) {
@@ -1406,8 +1683,12 @@ int library_install_rom(int rom_id, char *err, int en) {
         snprintf(err, (size_t)en, "it's installed already");
         return -1;
     }
+    if (being_installed(game)) {
+        snprintf(err, (size_t)en, "the %s is installing it already", plat_here());
+        return -1;
+    }
     if (!name[0]) str_copy(name, sizeof name, path_basename(game));
-    return install_packages(NULL, game, name, err, (size_t)en) > 0 ? 0 : -1;
+    return hand_over(game, rom_id, name, err, (size_t)en);
 }
 
 static void run_rom_job(job *j) {
@@ -1985,12 +2266,14 @@ int library_delete_rom(int rom_id, char *err, int en) {
      * nothing of it removed here when the console won't. */
     char app[16] = "";
     int is_app = 0;
-    if (package_here(rom_id, NULL, 0, &is_app) && is_app) {
+    char package[PATH_MAX_LEN];
+    if (package_here(rom_id, package, sizeof package, &is_app) && is_app) {
         const cJSON *x;
         state_lock();
         cJSON_ArrayForEach(x, state_section("roms"))
             if ((int)jget_num(x, "rom_id", -1) == rom_id && jget_str(x, "game_id", "")[0]) str_copy(app, sizeof app, jget_str(x, "game_id", ""));
         state_unlock();
+        if (!app[0]) gameid_ps4(package, app, sizeof app);
         char why[128] = "";
         if (app[0] && plat_uninstall_app(app, why, sizeof why) != 0) {
             snprintf(err, (size_t)en, "Couldn't uninstall it: %s", why);
@@ -3198,6 +3481,8 @@ static int newest_first(const void *a, const void *b) {
     return x < y ? 1 : x > y ? -1 : 0;
 }
 
+static void package_state(cJSON *o);
+
 cJSON *library_installed(int limit) {
     library_settle_installs();
     backfill_installed();
@@ -3247,8 +3532,14 @@ cJSON *library_installed(int limit) {
     while ((o = cJSON_DetachItemFromArray(out, 0))) all[k++] = o;
     cJSON_Delete(out);
     qsort(all, (size_t)n, sizeof *all, newest_first);
+    profile_map *maps = NULL;
+    const int nm = load_maps(&maps);
     for (k = 0; k < n; k++) {
         if (k < limit) {
+            const char *of = jget_str(all[k], "profile", "");
+            int console = 0;
+            for (int i = 0; i < nm && !console; i++) console = maps[i].console_games && !strcmp(maps[i].profile_id, of);
+            if (console) package_state(all[k]);
             cJSON_AddNumberToObject(all[k], "size", local_size(jget_str(all[k], "path", ""), 0));
             cJSON_DeleteItemFromObjectCaseSensitive(all[k], "path");
             cJSON_AddItemToArray(sorted, all[k]);
@@ -3256,6 +3547,7 @@ cJSON *library_installed(int limit) {
             cJSON_Delete(all[k]);
         }
     }
+    profiles_free(maps);
     free(all);
     return sorted;
 }
@@ -3401,11 +3693,23 @@ void library_pages_forget(void) {
 }
 
 /* A package's "app_installed", as things are now: there once the package is
- * here, true once the console has its app. */
+ * here, true once the console has its app. RomM's lists come without a
+ * folder's files, so for a folder it's what's here that says "package". */
 static void package_state(cJSON *o) {
     int app = 0;
     cJSON_DeleteItemFromObjectCaseSensitive(o, "app_installed");
-    if (package_here((int)jget_num(o, "id", 0), NULL, 0, &app)) cJSON_AddBoolToObject(o, "app_installed", app);
+    if (!package_here((int)jget_num(o, "id", 0), NULL, 0, &app)) return;
+    if (!cJSON_GetObjectItemCaseSensitive(o, "package")) cJSON_AddBoolToObject(o, "package", 1);
+    cJSON_AddBoolToObject(o, "app_installed", app);
+    const cJSON *e;
+    char why[160] = "";
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms"))
+        if (!why[0] && (int)jget_num(e, "rom_id", -1) == (int)jget_num(o, "id", 0))
+            str_copy(why, sizeof why, jget_str(e, "install_error", ""));
+    state_unlock();
+    cJSON_DeleteItemFromObjectCaseSensitive(o, "install_error");
+    if (why[0]) cJSON_AddStringToObject(o, "install_error", why);
 }
 
 /* A game's card stands for every version of it: on the console when any is. */
@@ -3536,13 +3840,15 @@ static int add_library_rom(const cJSON *it, const cJSON *page, int first, void *
         add_version(o, it); /* a Switch game's "versions" are its files: one card */
     }
     cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(out, "items"), o);
-    const int package = rom_is_package(it) && console_platform(jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
+    const int console = console_platform(jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
+    const int package = console && rom_is_package(it);
     if (package) adopt_installed(it);
     cJSON_AddBoolToObject(o, "installed", any_on_console(o));
     /* A package for the console's own installer: "Install", not "Download",
      * and whether the console has it installed once it's here. */
-    if (package) {
-        cJSON_AddBoolToObject(o, "package", 1);
+    if (package) cJSON_AddBoolToObject(o, "package", 1);
+    if (console) {
+        cJSON_AddBoolToObject(o, "console_game", 1);
         package_state(o);
     }
     return 0;
@@ -3764,7 +4070,7 @@ cJSON *library_roms(const library_scope *scope, const char *search, int offset, 
         cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(out, "items"))
             cJSON_ReplaceItemInObjectCaseSensitive(it, "installed", cJSON_CreateBool(any_on_console(it)));
         cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(out, "items"))
-            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "package"))) package_state(it);
+            if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "console_game"))) package_state(it);
         fetch_near_pages(path, scope, search, offset, limit, (int)jget_num(out, "total", 0));
         return out;
     }

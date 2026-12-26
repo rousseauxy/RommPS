@@ -35,6 +35,7 @@
 #include "presets.h"
 
 #define MONITOR_INTERVAL_SEC 3
+#define SETTLE_INTERVAL_SEC 30 /* installs the console was asked for: finished, or given up on */
 /* Failed foreground reads in a row before game detection is given up. */
 #define MAX_TITLE_FAILURES 20
 /* The loop ticks every few seconds, so a longer gap means the console slept. */
@@ -59,6 +60,13 @@ static int is_game_title(const char *t) {
 static void *tile_thread(void *arg) {
     (void)arg;
     plat_remove_old_tile();
+    return NULL;
+}
+
+/* The same, and emptying a package of 200 GB isn't done at once. */
+static void *settle_thread(void *arg) {
+    (void)arg;
+    library_settle_installs();
     return NULL;
 }
 
@@ -233,7 +241,7 @@ static void *app_main(void *arg) {
     sync_request("startup");
 
     char current[32] = "";
-    time_t game_start = 0, exit_at = 0, now, last_tick = time(NULL), resume_notified = 0;
+    time_t game_start = 0, exit_at = 0, now, last_tick = time(NULL), resume_notified = 0, settled = 0;
     int title_failures = 0, resume_ticks = 0, rommps_seen = 0;
     for (;;) {
         sleep(MONITOR_INTERVAL_SEC);
@@ -281,6 +289,10 @@ static void *app_main(void *arg) {
         sync_set_game_running(title[0] != 0);
 
         users_tick(title);
+        if (now - settled >= SETTLE_INTERVAL_SEC) {
+            settled = now;
+            thread_start(settle_thread, NULL);
+        }
 
         int on_exit, on_start, delay, interval;
         config_lock();

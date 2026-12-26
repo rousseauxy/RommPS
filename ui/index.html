@@ -1434,11 +1434,18 @@ function play(b) {
   api("POST", "/api/launch", { rom_id: +b.dataset.play }).then(function () { toast("Getting the saves for " + name + " first"); look(); })
     .catch(function (e) { over(e.message); });
 }
+// One of the console's own games as a package: here, and for the console's installer to put in.
+function installButton(g) { return g.package && g.app_installed === false ? '<button class="primary" data-install="' + g.id + '" data-name="' + esc(g.name || "") + '">Install</button> ' : ""; }
+function install(b, then) {
+  b.disabled = true;
+  api("POST", "/api/install", { rom_id: +b.dataset.install }).then(function () { toast(b.dataset.name + " is being installed: the " + HERE + "'s Downloads show how far it is"); then(); })
+    .catch(function (e) { b.disabled = false; toast(e.message, 1); });
+}
 function romButton(g) {
   if (!platformOf(g).profile) return "";
   var j = romJob(g);
   if (j) return "<button disabled>" + jobLabel(j) + "</button>";
-  if (g.installed) return playButton(g) + '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button> <button class="danger" data-del="' + g.id + '">Remove</button>';
+  if (g.installed) return installButton(g) + playButton(g) + '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button> <button class="danger" data-del="' + g.id + '">' + (g.app_installed ? "Uninstall" : "Remove") + '</button>';
   if (g.archived) return '<button data-archived="' + g.id + '">Archived</button>';
   return '<button class="primary" data-dl="' + g.id + '" data-name="' + esc(g.name || "") + '" data-cover="' + esc(g.cover || "") + '">Download</button>';
 }
@@ -1555,6 +1562,7 @@ $("roms").onclick = function (ev) {
     if (/archived/i.test(e.message)) notice("Can't download", e.message); else toast(e.message, 1);
   });
   if (b.dataset.play) play(b);
+  if (b.dataset.install) install(b, loadRoms);
   if (b.dataset.archived) notice("Can't download", ARCHIVED);
   if (b.dataset.fav) {
     var id = +b.dataset.fav, on = !state.fav[id];
@@ -1696,8 +1704,8 @@ function installedRow(g) {
   var cover = g.cover ? '<img class="instCover" alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "";
   return '<div class="dl-item installed-item"><div class="row">' + cover +
     '<div style="flex:1"><div class="t"><b>' + esc(g.name) + "</b></div>" +
-    '<div class="meta">' + fmtSize(g.size) + " · played " + ago(g.played) + "</div></div>" +
-    playButton(g) + '<button class="small" data-del="' + g.id + '">Delete</button></div></div>';
+    '<div class="meta">' + fmtSize(g.size) + " · played " + ago(g.played) + (g.install_error ? ' · <span class="err">Not installed: ' + esc(g.install_error) + "</span>" : "") + "</div></div>" +
+    installButton(g) + playButton(g) + '<button class="small" data-del="' + g.id + '">' + (g.app_installed ? "Uninstall" : "Delete") + '</button></div></div>';
 }
 function loadInstalled() {
   // Platform names: fetched once, before the list if they aren't cached yet;
@@ -1717,6 +1725,7 @@ function loadInstalled() {
 }
 $("instList").onclick = function (ev) {
   if (ev.target.closest("[data-play]")) { play(ev.target.closest("[data-play]")); return; }
+  if (ev.target.closest("[data-install]")) { install(ev.target.closest("[data-install]"), loadInstalled); return; }
   var b = ev.target.closest("[data-del]"); if (!b) return;
   var g = (state.installed || []).filter(function (x) { return x.id == +b.dataset.del; })[0];
   if (!g || !confirm("Remove " + g.name + " from this " + HERE + "? Its saves are kept.")) return;

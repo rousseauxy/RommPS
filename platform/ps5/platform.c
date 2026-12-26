@@ -14,6 +14,7 @@
 #include <time.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,6 +94,27 @@ typedef struct {
     long unknown[810];
 } appinst_playgo;
 int sceAppInstUtilInstallByPackage(const appinst_package *, appinst_info *, appinst_playgo *);
+/* How an install stands (ShadowMountPlus, sm_pkg_native.h: 0x2c8 bytes on
+ * firmware 9.40). Room to spare, for a firmware that writes more. */
+typedef struct {
+    char status[16], source[8]; /* "none", "playable", "completed", "error", ... */
+    float remaining_sec;
+    uint64_t downloaded, initial_chunk, total;
+    uint32_t promotion;
+    uint8_t unknown[100];
+    int32_t error, error_version;
+    char error_text[512], error_type[9], patch_version[12];
+    int32_t copy_percent;
+    uint8_t copy_only;
+    uint8_t room[4096];
+} appinst_status;
+_Static_assert(offsetof(appinst_status, downloaded) == 0x20 && offsetof(appinst_status, error) == 0xa0 &&
+               offsetof(appinst_status, copy_percent) == 0x2c0, "the console's layout");
+enum { APPINST_GAME, APPINST_ADDON, APPINST_PATCH }; /* appinst_info.type */
+enum { APPINST_ADDON_IN = 4 };
+int sceAppInstUtilGetInstallStatus(const char *content_id, appinst_status *);
+int sceAppInstUtilGetPatchInstallStatus(const char *content_id, appinst_status *);
+int sceAppInstUtilGetAddcontInstalledStatus(const char *content_id, int *state);
 
 
 static const char *const HOMEBREW_DIRS[] = {
@@ -440,7 +462,64 @@ int plat_uninstall_app(const char *title_id, char *err, size_t en) {
     return 0;
 }
 
-int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+/* How big an add-on's copy on the console is, the console's note of it beside
+ * it; -1 without. id: "EP0001-PPSA00907_00-ADDON00000000001". */
+static int64_t addon_copy(const char *id) {
+    static const char *const at[] = {"/user", "/mnt/ext1/user", "/mnt/ext0/user"};
+    if (strlen(id) != 36) return -1;
+    for (size_t i = 0; i < sizeof at / sizeof *at; i++) {
+        char p[PATH_MAX_LEN];
+        snprintf(p, sizeof p, "%s/addcont/%.9s/%s/ac.json", at[i], id + 7, id + 20);
+        if (!file_exists(p)) continue;
+        snprintf(p, sizeof p, "%s/addcont/%.9s/%s/ac.pkg", at[i], id + 7, id + 20);
+        const int64_t size = file_size(p);
+        if (size > 0) return size;
+    }
+    return -1;
+}
+
+install_state plat_install_state(const char *task, char *why, size_t n) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static appinst_status s; /* not on a thread's stack */
+    install_state st = INSTALL_UNKNOWN;
+    const char *id = strchr(task, ':');
+    const int type = atoi(task);
+    if (!id || !*++id) return st;
+    pthread_mutex_lock(&lock);
+    memset(&s, 0, sizeof s);
+    int rc = sceAppInstUtilInitialize();
+    if (!rc && type == APPINST_PATCH) rc = sceAppInstUtilGetPatchInstallStatus(id, &s);
+    else if (!rc) rc = sceAppInstUtilGetInstallStatus(id, &s);
+    s.status[sizeof s.status - 1] = 0;
+    const int none = !strcmp(s.status, "none"), done = !strcmp(s.status, "completed");
+    const int playable = !strcmp(s.status, "playable");
+    if (rc) {
+        LOGD("install %s: the console can't say (0x%08x)", task, (unsigned)rc);
+    } else if (s.error || !strcmp(s.status, "error")) {
+        snprintf(why, n, "the console's installer said 0x%08x", (unsigned)s.error);
+        st = INSTALL_FAILED;
+    } else if (type == APPINST_ADDON && (none || done || playable)) {
+        /* An add-on is in once the console lists it as the game's, or, on a
+         * firmware that never says so (14.23), once its copy is whole. */
+        int in = 0;
+        const int asked = sceAppInstUtilGetAddcontInstalledStatus(id, &in);
+        const int64_t copy = addon_copy(id);
+        const int whole = copy > 0 && (none || (s.total && s.downloaded >= s.total && (uint64_t)copy >= s.total));
+        if ((!asked && in == APPINST_ADDON_IN) || whole) st = INSTALL_DONE;
+        else if (!none) st = INSTALL_BUSY;
+        LOGD("install %s: add-on state %d (0x%08x), its copy %lld", task, in, (unsigned)asked, (long long)copy);
+    } else if (!none && s.status[0]) {
+        /* Playable comes long before the last of a big game is in. */
+        const int all = done || (playable && s.total && s.downloaded >= s.total);
+        st = all && (!s.copy_only || s.copy_percent >= 100) ? INSTALL_DONE : INSTALL_BUSY;
+    }
+    LOGD("install %s: \"%s\", %llu of %llu, copy %d%%: %d", task, s.status, (unsigned long long)s.downloaded,
+         (unsigned long long)s.total, (int)s.copy_percent, (int)st);
+    pthread_mutex_unlock(&lock);
+    return st;
+}
+
+int plat_install_package(const char *path, const char *name, char *task, size_t tn, char *err, size_t en) {
     static appinst_playgo playgo; /* 7 KB the console fills in: not on a thread's stack */
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
     appinst_info info;
@@ -473,6 +552,9 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
         LOGW("%s: not taken by the console's installer (0x%08x)", path, (unsigned)rc);
         return -1;
     }
+    info.content_id[sizeof info.content_id - 1] = 0;
+    if (info.content_id[0]) snprintf(task, tn, "%d:%s", info.type, info.content_id);
+    else task[0] = 0;
     LOGI("%s: handed to the console's installer as %s", path, info.content_id[0] ? info.content_id : "a package");
     return 0;
 }

@@ -1336,6 +1336,8 @@ void App::refresh_installed()
             game.cover = str(g, "cover");
             game.size = num(g, "size");
             game.addon = str(g, "addon");
+            game.package = flag(g, "package");
+            game.app_installed = flag(g, "app_installed");
             game.installed = true;
             ids.insert(game.id);
             list.push_back(std::move(game));

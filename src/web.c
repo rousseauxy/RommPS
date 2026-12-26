@@ -1000,10 +1000,10 @@ int web_offer_file(const char *path, char *url, size_t n) {
         }
         at = g_offer_n++;
         str_copy(g_offers[at].path, sizeof g_offers[at].path, path);
-        g_offers[at].sent = 0;
-        g_offers[at].last = time(NULL);
         snprintf(g_offers[at].key, sizeof g_offers[at].key, "%016llx", (unsigned long long)rnd);
     }
+    g_offers[at].sent = 0; /* offered again: what was fetched before was another install's */
+    g_offers[at].last = time(NULL);
     snprintf(url, n, "http://127.0.0.1:%d/pkg/%s/package.pkg", g_port, g_offers[at].key);
     pthread_mutex_unlock(&g_offer_lock);
     return 0;

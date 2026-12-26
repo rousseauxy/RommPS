@@ -168,9 +168,26 @@ int plat_uninstall_app(const char *title_id, char *err, size_t en) {
     return 0;
 }
 
-int plat_install_package(const char *path, const char *name, char *err, size_t en) {
+install_state plat_install_state(const char *task, char *why, size_t n) {
+    char p[PATH_MAX_LEN], *save = NULL;
+    install_state st = INSTALL_UNKNOWN;
+    path_join(p, sizeof p, g_data, "install_state");
+    char *txt = read_file(p, NULL);
+    const size_t tl = strlen(task);
+    for (char *l = txt ? strtok_r(txt, "\r\n", &save) : NULL; l; l = strtok_r(NULL, "\r\n", &save)) {
+        if (!tl || strncmp(l, task, tl) != 0 || l[tl] != ' ') continue;
+        const char *s = l + tl + 1;
+        st = !strcmp(s, "done") ? INSTALL_DONE : !strcmp(s, "busy") ? INSTALL_BUSY : INSTALL_FAILED;
+        if (st == INSTALL_FAILED) str_copy(why, n, s);
+    }
+    free(txt);
+    return st;
+}
+
+int plat_install_package(const char *path, const char *name, char *task, size_t tn, char *err, size_t en) {
     char p[PATH_MAX_LEN];
     (void)name;
+    str_copy(task, tn, path_basename(path));
     path_join(p, sizeof p, g_data, "install_fail");
     char *why = read_file(p, NULL);
     if (why) {
@@ -179,6 +196,10 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
         free(why);
         return -1;
     }
+    path_join(p, sizeof p, g_data, "install_slow"); /* a console that takes its time: seconds */
+    char *slow = read_file(p, NULL);
+    if (slow) sleep((unsigned)atoi(slow));
+    free(slow);
     path_join(p, sizeof p, g_data, "installs");
     FILE *f = fopen(p, "a");
     if (!f) return -1;

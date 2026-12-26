@@ -265,4 +265,77 @@ post /api/install '{"rom_id":735}' >/dev/null || fail "a package that just fits 
 [[ "$(tail -1 "$T/data/installs")" == "$T/games/PS4/Sixth [CUSA00905].pkg" ]] || fail "Install didn't hand the package over: $(cat "$T/data/installs")"
 rm "$T/data/install_room"
 
+# RomM's lists come without a folder's files, and its folder needn't name the title.
+row() { curl -sf "$API/api/installed?limit=5000" | python3 -c "
+import json,sys; g=[i for i in json.load(sys.stdin) if i['id'] == $1]; print(*[g[0].get(k) for k in ('package','app_installed','install_error')] if g else ['gone'])"; }
+until_row() { for _ in $(seq 1 60); do [[ "$(row "$1")" == "$2" ]] && return 0; sleep 0.5; done; fail "$3: $(row "$1")"; }
+settle_wait() { sleep 6; row "$1" >/dev/null; sleep 6; row "$1" >/dev/null; } # past two questions to the console
+fetch() { while read -r url path; do curl -sf "$url" >/dev/null || fail "can't fetch $path"; done < "$T/data/offers"; } # as the console does
+echo "17. a folder of packages: installed, kept while one is still on its way, emptied once all are in"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':742,'platform_id':74,'name':'Seventh','fs_name':'Seventh','files':[
+  {'id':7421,'file_name':'Seventh [PPSA00907].pkg','sub':'','content':'the game'},
+  {'id':7422,'file_name':'EP0001-PPSA00907_00-ADDON00000000001.pkg','sub':'dlc','content':'an add-on'}]}))")"
+: > "$T/data/offers"
+post /api/download '{"rom_id":742,"name":"Seventh"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 742)" == done* ]] && break; sleep 0.25; done
+G="$T/games/PS5/Seventh"; P1="$G/Seventh [PPSA00907].pkg"; P2="$G/dlc/EP0001-PPSA00907_00-ADDON00000000001.pkg"
+[[ -s "$P1" && -s "$P2" ]] || fail "both packages must be here: $(find "$G")"
+[[ "$(row 742)" == "True False None" ]] || fail "a folder's packages, not installed: $(row 742)"
+mkdir -p "$T/apps/PPSA00907"; touch "$T/apps/PPSA00907/app.json"
+printf '%s done\n%s done\n' "$(basename "$P1")" "$(basename "$P2")" > "$T/data/install_state"
+settle_wait 742
+[[ -s "$P1" && -s "$P2" ]] || fail "done, before the console fetched a byte, is an earlier install: $(ls -laR "$G")"
+printf '%s done\n%s busy\n' "$(basename "$P1")" "$(basename "$P2")" > "$T/data/install_state"
+fetch; sleep 15; settle_wait 742
+[[ -s "$P1" && -s "$P2" ]] || fail "nothing may go while an add-on is still installing: $(ls -laR "$G")"
+r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":742}')
+[[ "$r" == *"is installing it already"* ]] || fail "not again while it's at it: $r"
+printf '%s done\n' "$(basename "$P2")" > "$T/data/install_state" # the console forgets the first, which was done
+settle_wait 742
+[[ -f "$P1" && ! -s "$P1" && -f "$P2" && ! -s "$P2" ]] || fail "every package is in, so they go: $(ls -laR "$G")"
+[[ "$(row 742)" == "True True None" ]] || fail "it's installed: $(row 742)"
+
+echo "18. gone from the console: the emptied files go, a drive that isn't there is no reason to"
+mv "$T/apps" "$T/apps.away"; settle_wait 742
+[[ -f "$P1" ]] || fail "the drive was away, the game wasn't"
+mv "$T/apps.away" "$T/apps"; rm -r "$T/apps/PPSA00907"
+until_row 742 gone "uninstalled, so off the list"
+[[ ! -e "$G" ]] || fail "the emptied packages stayed: $(find "$G")"
+
+echo "19. an install the console gives up on: said, and every package stays for another try"
+rm "$T/data/install_state"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':743,'platform_id':74,'name':'Eighth','fs_name':'Eighth','files':[
+  {'id':7431,'file_name':'Eighth [PPSA00908].pkg','sub':'','content':'the game'},
+  {'id':7432,'file_name':'EP0001-PPSA00908_00-ADDON00000000001.pkg','sub':'dlc','content':'an add-on'}]}))")"
+post /api/download '{"rom_id":743,"name":"Eighth"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 743)" == done* ]] && break; sleep 0.25; done
+G="$T/games/PS5/Eighth"; mkdir -p "$T/apps/PPSA00908"; touch "$T/apps/PPSA00908/app.json"
+printf '%s done\n%s it said 0x80B22404\n' "Eighth [PPSA00908].pkg" "EP0001-PPSA00908_00-ADDON00000000001.pkg" > "$T/data/install_state"
+until_row 743 "True True it said 0x80B22404" "the failure must show with the game"
+[[ "$(job 743)" == "error|Downloaded, but not installed: it said 0x80B22404" ]] || fail "and in the queue: $(job 743)"
+sleep 21; settle_wait 743
+[[ -s "$G/Eighth [PPSA00908].pkg" && -s "$G/dlc/EP0001-PPSA00908_00-ADDON00000000001.pkg" ]] || fail "one failed, so all must stay: $(ls -laR "$G")"
+rm -r "$T/apps/PPSA00908"; echo "Eighth [PPSA00908].pkg busy" > "$T/data/install_state"
+: > "$T/data/offers"; post /api/install '{"rom_id":743}' >/dev/null || fail "Install must try again"
+[[ "$(row 743)" == "True False None" ]] || fail "a new try forgets the old failure: $(row 743)"
+r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":743}')
+[[ "$r" == *"is installing it already"* ]] || fail "not twice at once: $r"
+
+echo "20. a console that takes its time over the packages: Install answers, the rest goes on by itself"
+rm "$T/data/install_state"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':744,'platform_id':74,'name':'Ninth','fs_name':'Ninth','files':[
+  {'id':7441+i,'file_name':n,'sub':'','content':'package %d' % i} for i, n in enumerate(['Ninth [PPSA00909].pkg','a1.pkg','a2.pkg'])]}))")"
+post /api/download '{"rom_id":744,"name":"Ninth"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 744)" == done* ]] && break; sleep 0.25; done
+sent=$(wc -l < "$T/data/installs"); echo 4 > "$T/data/install_slow"; t0=$SECONDS
+post /api/install '{"rom_id":744}' >/dev/null || fail "a slow install is no failed one"
+((SECONDS - t0 < 9)) || fail "Install kept the app waiting $((SECONDS - t0)) s"
+r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":744}')
+[[ "$r" == *"is installing it already"* ]] || fail "not twice while the packages go over: $r"
+for _ in $(seq 1 40); do [[ "$(wc -l < "$T/data/installs")" == $((sent + 3)) ]] && break; sleep 0.5; done
+sleep 5; [[ "$(wc -l < "$T/data/installs")" == $((sent + 3)) ]] || fail "each package once: $(tail -5 "$T/data/installs")"
+echo 7 > "$T/data/install_slow"; post /api/install '{"rom_id":744}' >/dev/null || fail "and again"
+echo "it said 0x80B21106" > "$T/data/install_fail" # for the second package, with nobody waiting any more
+until_row 744 "True False it said 0x80B21106" "a package turned down later must show with the game"
+
 echo PASS

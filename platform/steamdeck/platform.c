@@ -857,8 +857,13 @@ int plat_uninstall_app(const char *title_id, char *err, size_t en) {
     return -1;
 }
 
-int plat_install_package(const char *path, const char *name, char *err, size_t en) {
-    (void)path, (void)name;
+install_state plat_install_state(const char *task, char *why, size_t n) {
+    (void)task, (void)why, (void)n;
+    return INSTALL_UNKNOWN;
+}
+
+int plat_install_package(const char *path, const char *name, char *task, size_t tn, char *err, size_t en) {
+    (void)path, (void)name, (void)task, (void)tn;
     snprintf(err, en, "packages can't be installed from here on this machine yet");
     return -1;
 }

@@ -1069,10 +1069,31 @@ static int ps_folder_title(const char *path, char *out, size_t n) {
     return -1;
 }
 
+/* A folder of packages (a game, its update and add-ons): what the first one
+ * that says anything says. */
+static int ps_packages_title(const char *dir, int depth, char *out, size_t n) {
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    int rc = -1;
+    while (d && rc && (de = readdir(d))) {
+        char sub[PATH_MAX_LEN];
+        const size_t l = strlen(de->d_name);
+        if (de->d_name[0] == '.') continue;
+        path_join(sub, sizeof sub, dir, de->d_name);
+        if (dir_exists(sub)) rc = depth > 0 ? ps_packages_title(sub, depth - 1, out, n) : -1;
+        else if (l > 4 && str_ieq(de->d_name + l - 4, ".pkg")) rc = gameid_ps4(sub, out, n);
+    }
+    if (d) closedir(d);
+    return rc;
+}
+
 int gameid_ps4(const char *path, char *out, size_t n) {
     char id[64];
     if (n < 10) return -1;
-    if (dir_exists(path)) return ps_folder_title(path, out, n) == 0 ? 0 : ps_name_title(path_basename(path), out, n);
+    if (dir_exists(path)) {
+        if (ps_folder_title(path, out, n) == 0 || ps_name_title(path_basename(path), out, n) == 0) return 0;
+        return ps_packages_title(path, 1, out, n);
+    }
     /* A .pkg: "\x7FCNT", then the content id at 0x40, "UP0001-CUSA00001_00-...". */
     unsigned char h[0x64];
     FILE *f = fopen(path, "rb");

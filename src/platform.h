@@ -158,7 +158,15 @@ void plat_app_version(char *out, size_t n);
  * no installer to hand it to (anything but the PS5).
  * Host: adds the path to <data>/installs and where the installer would fetch
  * it from to <data>/offers ("<url> <path>") when that's there, or fails with what <data>/install_fail says. */
-int plat_install_package(const char *path, const char *name, char *err, size_t en);
+int plat_install_package(const char *path, const char *name, char *task, size_t tn, char *err, size_t en);
+
+/* How an install stands, by the task plat_install_package filled in (the
+ * console's name for it, "" when it gave none). */
+typedef enum { INSTALL_FAILED = -1, INSTALL_UNKNOWN, INSTALL_BUSY, INSTALL_DONE } install_state;
+/* DONE only when the console says all of it is in; FAILED with why. UNKNOWN
+ * also when the console can't say. Host: the line "<task> done|busy|<why>" of
+ * <data>/install_state, a task being the package's file name. */
+install_state plat_install_state(const char *task, char *why, size_t n);
 
 /* The most room, in bytes, on any one storage the console can install to: a
  * PS5 game (ps5) doesn't go on USB storage. Which one it picks is a setting
