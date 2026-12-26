@@ -81,6 +81,11 @@ Sounds ui_sounds();
 // Plays from now on and saves the choice (silently, a test run excepted).
 void set_ui_sounds(Sounds sounds);
 
+// How the Downloads tab shows its games: covers, or a list until covers are picked.
+bool downloads_covers();
+// Uses it from now on and saves the choice (silently, a test run excepted).
+void set_downloads_covers(bool covers);
+
 // A panel in the look: its shadow, body and edge.
 void draw_panel(hui::gfx::DrawList &list, const Look &look, const hui::gfx::Rect &r, float radius = -1.0f);
 

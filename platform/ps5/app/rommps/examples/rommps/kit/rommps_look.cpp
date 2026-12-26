@@ -36,6 +36,7 @@ const std::string kFolder = PS5_APP_ROOT "/hui";
 #endif
 const std::string kPath = kFolder + "/rommps-look.txt";
 const std::string kSoundsPath = kFolder + "/rommps-sounds.txt";
+const std::string kDownloadsPath = kFolder + "/rommps-downloads.txt";
 
 // On the PS5, files every app (and FTP) can change, as the console expects;
 // in the Deck's home folder they keep the user's own permissions.
@@ -135,6 +136,7 @@ const std::vector<Look> &all()
 
 int g_current = -1; // -1: not read yet
 int g_sounds = -1;  // the same
+int g_covers = -1;  // the same
 
 // The sounds as saved and as shown, in Sounds' order. Before there was a
 // choice the file said "on" or "off": "on" was the menu sounds, which is also
@@ -231,6 +233,27 @@ void set_ui_sounds(Sounds sounds)
     loosen(kFolder, 0777);
     if (hui::save::write_atomic(kSoundsPath, std::string(kSounds[i].id) + "\n").empty())
         loosen(kSoundsPath, 0666);
+}
+
+bool downloads_covers()
+{
+    if (g_covers < 0)
+    {
+        std::string id;
+        g_covers = !ps5TestRun && hui::save::read_file(kDownloadsPath, &id, 16) && id.rfind("covers", 0) == 0;
+    }
+    return g_covers > 0;
+}
+
+void set_downloads_covers(bool covers)
+{
+    g_covers = covers;
+    if (ps5TestRun)
+        return;
+    hui::save::ensure_directory(kFolder);
+    loosen(kFolder, 0777);
+    if (hui::save::write_atomic(kDownloadsPath, covers ? "covers\n" : "list\n").empty())
+        loosen(kDownloadsPath, 0666);
 }
 
 void draw_panel(hui::gfx::DrawList &list, const Look &look, const hui::gfx::Rect &r, float radius)

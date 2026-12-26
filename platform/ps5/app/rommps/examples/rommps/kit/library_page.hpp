@@ -40,6 +40,9 @@ constexpr float kPortrait = 0.75f, kNarrowest = 0.6f, kWidest = 1.45f;
 float cover_shape(App &app, const Game *g, float fallback = kPortrait);
 // The largest rectangle of a shape that fits in box, centred in it.
 hui::gfx::Rect fit_cover(float shape, const hui::gfx::Rect &box);
+// A cover in a grid's card: its own shape, centred. One much wider than the
+// card keeps most of the card's height, cropped at the sides.
+hui::gfx::Rect in_card(float shape, const hui::gfx::Rect &card);
 // A game's cover, or a card with its name while there's none.
 void draw_cover(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app, const Game *g,
                 const hui::gfx::Rect &rect, float alpha, float radius, bool name = true);
@@ -49,12 +52,22 @@ bool draw_logo(hui::gfx::DrawList &list, App &app, const std::string &slug, cons
 // The heart of a favorite, r its half width.
 void draw_heart(hui::gfx::DrawList &list, float cx, float cy, float r, hui::gfx::Color color);
 // "Downloaded", or a running download's progress, on a card, and a favorite's heart.
+// Without mark_here not "Downloaded": where every game is.
 void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game *g, const hui::gfx::Rect &rect,
-                Color accent);
+                Color accent, bool mark_here = true);
 // When RomM has more than one version of the game, what sets this one apart
 // ("USA, Rev 1"), in a tag along the cover's bottom edge.
 void draw_version(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, const Game *g,
                   const hui::gfx::Rect &rect);
+// The cover with the focus in a grid: a little larger, lit and framed.
+// Without active the focus is elsewhere (the A to Z bar), and it's only framed.
+void draw_focused(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app, const Game *g,
+                  const hui::gfx::Rect &rect, Color accent, float clock, bool mark_here = true, bool active = true,
+                  float shake = 0.0f);
+// A game's name above a grid, with what RomM knows about it, its size and its
+// emulator (and its platform, where a grid mixes them). fade: 0 to 1 as it comes in.
+void draw_heading(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app, const Game &g,
+                  const Platform *p, bool name_platform, Color accent, float fade, bool mark_here = true);
 std::string human_size(double bytes);
 // "1994 · Nintendo · Platform, Adventure" ("" while there's nothing to say).
 std::string details_line(const Details &d);

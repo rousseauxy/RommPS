@@ -143,17 +143,6 @@ GridLayout grid_layout(const GameList &l)
     return {shape, cols, w, w / shape, w + kColGap, w / shape + kRowGap};
 }
 
-// A cover in a grid's card: its own shape, centred. One much wider than the
-// card keeps most of the card's height, cropped at the sides.
-Rect in_card(float shape, const Rect &card)
-{
-    Rect r = fit_cover(shape, card);
-    const float least = card.h * 0.75f;
-    if (r.h < least)
-        r.y = card.y + (card.h - least) * 0.5f, r.h = least;
-    return r;
-}
-
 } // namespace
 
 // ------------------------------------------------------------------ shared
@@ -218,6 +207,15 @@ Rect fit_cover(float shape, const Rect &box)
     return {box.x + (box.w - w) * 0.5f, box.y + (box.h - h) * 0.5f, w, h};
 }
 
+Rect in_card(float shape, const Rect &card)
+{
+    Rect r = fit_cover(shape, card);
+    const float least = card.h * 0.75f;
+    if (r.h < least)
+        r.y = card.y + (card.h - least) * 0.5f, r.h = least;
+    return r;
+}
+
 bool draw_logo(hui::gfx::DrawList &list, App &app, const std::string &slug, const Rect &box, float alpha)
 {
     const Cover &logo = app.platform_logo(slug);
@@ -267,7 +265,8 @@ void draw_heart(hui::gfx::DrawList &list, float cx, float cy, float r, Color col
     }
 }
 
-void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game *g, const Rect &rect, Color accent)
+void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game *g, const Rect &rect, Color accent,
+                bool mark_here)
 {
     if (!g)
         return;
@@ -283,7 +282,7 @@ void draw_badge(hui::gfx::DrawList &list, const Look &look, App &app, const Game
         list.rounded_rect(bar, 4, Color::rgb(0x000000, 0.55f));
         list.rounded_rect({bar.x, bar.y, std::max(8.0f, bar.w * d->progress()), bar.h}, 4, accent);
     }
-    else if (app.on_console(*g))
+    else if (mark_here && app.on_console(*g))
     {
         const float cx = rect.x + rect.w - 24, cy = rect.y + 24;
         list.circle(cx, cy, 14, look.success);
@@ -304,6 +303,67 @@ void draw_version(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const L
     const Rect tag{rect.x + 12, rect.y + rect.h - size - 30, w, size + 14};
     list.rounded_rect(tag, tag.h * 0.5f, Color::rgb(0x0b0d16, 0.78f));
     ui::text(list, fonts.semibold, text, tag.x + pad, tag.y + size + 3, size, Color::rgb(0xffffff));
+}
+
+void draw_focused(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app, const Game *g,
+                  const Rect &rect, Color accent, float clock, bool mark_here, bool active, float shake)
+{
+    const float grow = 1.08f;
+    const Rect r{rect.x - rect.w * (grow - 1) * 0.5f + (active ? shake : 0.0f), rect.y - rect.h * (grow - 1) * 0.5f,
+                 rect.w * grow, rect.h * grow};
+    list.shadow({r.x, r.y + 16, r.w, r.h}, 18, 30, Color::rgb(0x000000, 0.55f));
+    if (active)
+        list.glow(r, 18, 24, accent.with_alpha(0.4f + 0.15f * ui::breathe(clock)));
+    draw_cover(list, fonts, look, app, g, r, 1.0f, 18);
+    draw_badge(list, look, app, g, r, accent, mark_here);
+    draw_version(list, fonts, look, g, r);
+    list.bordered_rect(r.inset(-5), 22, Color::rgb(0x000000, 0.0f), 4, look.focus.with_alpha(active ? 1.0f : 0.35f));
+}
+
+void draw_heading(hui::gfx::DrawList &list, const hui::ui::Fonts &fonts, const Look &look, App &app, const Game &g,
+                  const Platform *p, bool name_platform, Color accent, float fade, bool mark_here)
+{
+    list.push_opacity(fade);
+    ui::text(list, fonts.display, fonts.display.font->fit(g.name, 60, 1600), kMargin - 3 + 12.0f * (1.0f - fade), 268,
+             60, look.text);
+    std::string meta = human_size(g.size);
+    if (!g.addon.empty()) // an update or DLC whose game isn't here
+        meta = std::string(g.addon == "dlc" ? "DLC" : "Update") + "  \xC2\xB7  " + meta;
+    if (g.versions > 1)
+        meta = std::to_string(g.versions) + " versions  \xC2\xB7  " + meta;
+    if (name_platform)
+        meta += "  \xC2\xB7  " + (p ? p->name : std::string());
+    meta += "  \xC2\xB7  " + (p && !p->profile.empty() ? p->profile : std::string("No emulator"));
+    // RomM's details when it has some: year, publisher, genres first.
+    const Details &info = app.details(g.id);
+    const std::string about = details_line(info);
+    if (!about.empty())
+    {
+        if (info.play_ms > 0)
+            meta += "  \xC2\xB7  played " + play_time(info.play_ms);
+        ui::text(list, fonts.regular, fonts.regular.font->fit(about, 24, 1300), kMargin, 314, 24, look.muted);
+    }
+    else
+        ui::text(list, fonts.regular, fonts.regular.font->fit(meta, 24, 1300), kMargin, 314, 24, look.muted);
+    const Download *d = app.download_for(g.id);
+    if (d && d->active())
+    {
+        const Rect bar{kMargin, 336, 420, 8};
+        list.rounded_rect(bar, 4, look.muted.with_alpha(0.25f));
+        list.rounded_rect({bar.x, bar.y, std::max(8.0f, bar.w * d->progress()), bar.h}, 4, accent);
+        if (d->syncing())
+            ui::text(list, fonts.semibold, "Syncing saves", bar.x + bar.w + 20, 344, 20, look.muted);
+    }
+    else
+    {
+        // "Downloaded" when it is; with the details on the line above, the file and emulator follow.
+        const bool here = mark_here && app.on_console(g);
+        const float w = here ? ui::text(list, fonts.semibold, "Downloaded", kMargin, 352, 20, look.success) + 14 : 0.0f;
+        if (!about.empty())
+            ui::text(list, fonts.regular, fonts.regular.font->fit((here ? "\xC2\xB7  " : "") + meta, 20, 1200),
+                     kMargin + w, 352, 20, look.muted);
+    }
+    list.pop_opacity();
 }
 
 // ------------------------------------------------------------------ the page
@@ -1190,45 +1250,7 @@ void LibraryPage::draw_grid(hui::gfx::DrawList &list, const hui::ui::Fonts &font
     const float fade = tween::smoothstep(tween::clamp01(shown_age_ / 0.25f));
     if (g)
     {
-        list.push_opacity(fade);
-        ui::text(list, fonts.display, fonts.display.font->fit(g->name, 60, 1600), kMargin - 3 + 12.0f * (1.0f - fade), 268,
-                 60, look.text);
-        std::string meta = human_size(g->size);
-        if (g->versions > 1)
-            meta = std::to_string(g->versions) + " versions  \xC2\xB7  " + meta;
-        if (!grid_search_.empty() || !own)
-            meta += "  \xC2\xB7  " + (p ? p->name : std::string());
-        meta += "  \xC2\xB7  " + (p && !p->profile.empty() ? p->profile : std::string("No emulator"));
-        // RomM's details when it has some: year, publisher, genres first.
-        const Details &info = app.details(g->id);
-        const std::string about = details_line(info);
-        if (!about.empty())
-        {
-            if (info.play_ms > 0)
-                meta += "  \xC2\xB7  played " + play_time(info.play_ms);
-            ui::text(list, fonts.regular, fonts.regular.font->fit(about, 24, 1300), kMargin, 314, 24, look.muted);
-        }
-        else
-            ui::text(list, fonts.regular, fonts.regular.font->fit(meta, 24, 1300), kMargin, 314, 24, look.muted);
-        const Download *d = app.download_for(g->id);
-        if (d && d->active())
-        {
-            const Rect bar{kMargin, 336, 420, 8};
-            list.rounded_rect(bar, 4, look.muted.with_alpha(0.25f));
-            list.rounded_rect({bar.x, bar.y, std::max(8.0f, bar.w * d->progress()), bar.h}, 4, accent);
-            if (d->syncing())
-                ui::text(list, fonts.semibold, "Syncing saves", bar.x + bar.w + 20, 344, 20, look.muted);
-        }
-        else
-        {
-            // "Downloaded" when it is; with the details on the line above, the file and emulator follow.
-            const bool here = app.on_console(*g);
-            const float w = here ? ui::text(list, fonts.semibold, "Downloaded", kMargin, 352, 20, look.success) + 14 : 0.0f;
-            if (!about.empty())
-                ui::text(list, fonts.regular, fonts.regular.font->fit((here ? "\xC2\xB7  " : "") + meta, 20, 1200),
-                         kMargin + w, 352, 20, look.muted);
-        }
-        list.pop_opacity();
+        draw_heading(list, fonts, look, app, *g, p, !grid_search_.empty() || !own, accent, fade);
     }
     else if (!l.ready())
         ui::text(list, fonts.display, l.error.empty() ? "Loading" : "Couldn't load these games", kMargin - 3, 268, 60,
@@ -1289,17 +1311,7 @@ void LibraryPage::draw_grid(hui::gfx::DrawList &list, const hui::ui::Fonts &font
         }
     if (focus_rect.w > 0)
     {
-        const float grow = 1.08f;
-        Rect r{focus_rect.x - focus_rect.w * (grow - 1) * 0.5f + (on_letters_ ? 0.0f : shake),
-               focus_rect.y - focus_rect.h * (grow - 1) * 0.5f, focus_rect.w * grow, focus_rect.h * grow};
-        list.shadow({r.x, r.y + 16, r.w, r.h}, 18, 30, Color::rgb(0x000000, 0.55f));
-        if (!on_letters_)
-            list.glow(r, 18, 24, accent.with_alpha(0.4f + 0.15f * ui::breathe(clock)));
-        draw_cover(list, fonts, look, app, l.at(index_), r, 1.0f, 18);
-        draw_badge(list, look, app, l.at(index_), r, accent);
-        draw_version(list, fonts, look, l.at(index_), r);
-        list.bordered_rect(r.inset(-5), 22, Color::rgb(0x000000, 0.0f), 4,
-                           look.focus.with_alpha(on_letters_ ? 0.35f : 1.0f));
+        draw_focused(list, fonts, look, app, l.at(index_), focus_rect, accent, clock, true, !on_letters_, shake);
     }
     list.pop_clip();
     // The covers of the two rows below are asked for too (after the ones on
