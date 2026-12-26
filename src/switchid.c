@@ -83,6 +83,7 @@ typedef struct {
     uint64_t other;   /* another NCA's (meta, control), DLC's left out */
     uint64_t first[4]; /* by switchid_kind: the first id of each kind, tickets and NCAs alike */
     int locked;       /* NCA headers left unread for want of the key */
+    int card;         /* an XCI */
 } scan;
 
 /* A game's or an update's id, not DLC's. DLC gets the game's id + 0x1000 +
@@ -223,7 +224,10 @@ static int file_open(const char *path, scan *s, fs_entry **e) {
         nup_titles(s);
         return -1;
     }
-    if (xci_secure(s->fd, &at) == 0) return fs_list(s->fd, at, "HFS0", e);
+    if (xci_secure(s->fd, &at) == 0) {
+        s->card = 1;
+        return fs_list(s->fd, at, "HFS0", e);
+    }
     nca_header(s, 0);
     return -1;
 }
@@ -265,6 +269,10 @@ static void file_kinds(const char *path, scan *s) {
     close(f.fd);
     if (!f.first[SWITCHID_GAME] && !f.first[SWITCHID_UPDATE] && !f.first[SWITCHID_DLC])
         note(&f, f.program ? f.program : f.other);
+    /* A cartridge holds its game. One with the update put in has a ticket for
+     * the update alone, and without the key the game's own headers are shut. */
+    if (f.card && f.locked && !f.first[SWITCHID_GAME] && f.first[SWITCHID_UPDATE])
+        f.first[SWITCHID_GAME] = switchid_game_of(f.first[SWITCHID_UPDATE]);
     for (int k = SWITCHID_GAME; k <= SWITCHID_DLC; k++)
         if (!s->first[k]) s->first[k] = f.first[k];
     if (!s->program) s->program = f.program;

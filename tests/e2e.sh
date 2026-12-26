@@ -2288,6 +2288,27 @@ post /api/download '{"rom_id":947}' >/dev/null
 for g in 947 945; do post /api/delete "{\"rom_id\":$g}" >/dev/null; done
 [[ -z "$(find "$NX" -name 'Isle*' -o -name 'Crossing*')" ]] || fail "removing a game removes the updates it took in: $(find "$NX" -name 'Isle*' -o -name 'Crossing*')"
 rm -rf "$NS/$U1/$CR" "$NS/$U1/$IS" "$T/isle.nsp"
+echo "    a cartridge dump with its update inside is the game, keys or no keys; one taken for the update comes back"
+CA=0100C0DE0C000000
+python3 "$ROOT/tests/make_switch.py" card "$T/cart.xci" "$CA" "$T/made-up.keys"
+nxrom "{\"id\":949,\"platform_id\":90,\"name\":\"Cart\",\"fs_name\":\"cart.xci\",
+  \"files\":[{\"id\":9491,\"file_name\":\"cart.xci\",\"content_b64\":\"$(base64 -w0 "$T/cart.xci")\"}]}"
+post /api/download '{"rom_id":949}' >/dev/null
+[[ "$(nxdone 949)" == done ]] || fail "the cartridge didn't download: $(curl -sf "$API/api/downloads")"
+[[ -f "$NX/roms/cart.xci" && "$(nxrec "$NX/roms/cart.xci")" == *"$CA')" ]] || fail "a cartridge is a game: $(find "$NX" -name 'cart*') $(nxrec "$NX/roms/cart.xci")"
+python3 "$ROOT/tests/make_switch.py" xci "$NX/roms/tram.xci" 0100C0DE0D000800 "$T/made-up.keys"
+nxrom '{"id":950,"platform_id":90,"name":"Tram","fs_name":"tram.xci"}'
+syncnow
+[[ "$(nxrec "$NX/roms/tram.xci")" == "(950,"* ]] || fail "to begin with: RomM's game: $(nxrec "$NX/roms/tram.xci")"
+mkdir -p "$NX/keys" && cp "$T/made-up.keys" "$NX/keys/prod.keys"
+syncnow
+[[ -f "$NX/updates/tram.xci" && ! -e "$NX/roms/tram.xci" ]] || fail "to begin with: taken for an update: $(find "$NX" -name 'tram*')"
+python3 "$ROOT/tests/make_switch.py" card "$NX/updates/tram.xci" 0100C0DE0D000000 "$T/made-up.keys"
+syncnow
+[[ -f "$NX/roms/tram.xci" && ! -e "$NX/updates/tram.xci" ]] || fail "it's the game, so back with the games: $(find "$NX" -name 'tram*')"
+[[ "$(nxrec "$NX/roms/tram.xci")" == *"0100C0DE0D000000')" && "$(nxrec "$NX/updates/tram.xci")" == None ]] || fail "its record goes with it: $(nxrec "$NX/roms/tram.xci")"
+for g in 949 950; do post /api/delete "{\"rom_id\":$g}" >/dev/null; done
+rm -rf "$NX/keys" "$T/cart.xci"
 
 echo "28c. Xbox saves: E:\\UDATA\\<title id> inside xemu's hard disk image, as RomM's save unit; never while xemu runs"
 XB="$T/homebrew/PPSA97358"; XS="$T/xbsave"; mkdir -p "$XB/games" "$XB/hdd" "$XS/006412E217B6"

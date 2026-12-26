@@ -393,6 +393,15 @@ static void test_titles(void) {
                    {"dddddddddddddddddddddddddddddddd.nca", nca(PROGRAM, SNAP, 0, 0)}};
     save("with-update.xci", xci(sec, 4, 0));
     CHECK(!strcmp(title_of("with-update.xci", KEY), WANT));
+    CHECK(!strcmp(title_of("with-update.xci", NULL), "-2"));
+    /* The update's ticket in it, the game's headers shut without the key: a
+     * cartridge holds its game, so it's no update. */
+    entry card[] = {{"cccccccccccccccccccccccccccccccc.cnmt.nca", nca(META, SNAP, 0, 0)},
+                    {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cnmt.nca", nca(META, SNAP_UPDATE, 0, 0)},
+                    {"0100F4300BF2C8000000000000000005.tik", bytes("ticket")}};
+    save("ticket.xci", xci(card, 3, 0));
+    CHECK(!strcmp(title_of("ticket.xci", KEY), WANT));
+    CHECK(!strcmp(title_of("ticket.xci", NULL), WANT));
     /* DLC with no ticket: its meta NCA. */
     entry bare[] = {{"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.nca", nca(DATA, SNAP_DLC, 0, 0)},
                     {"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.cnmt.nca", nca(META, SNAP_DLC, 0, 0)}};

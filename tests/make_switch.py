@@ -2,6 +2,7 @@
 """Made-up Switch dumps for tests, and the prod.keys that opens them.
 
     make_switch.py xci <out.xci> <TITLE_ID> <prod.keys>
+    make_switch.py card <out.xci> <TITLE_ID> <prod.keys>
     make_switch.py nsp <out.nsp> <TITLE_ID> <prod.keys> [noticket]
 
 The XCI's secure partition holds a meta and a Program NCA whose headers name
@@ -88,9 +89,14 @@ def nsp(title_id, ticket):
                          ("00112233445566778899aabbccddeeff.nca", nca(2, patched))])
 
 
-def xci(title_id):
-    secure = hfs0([("0123456789abcdef0123456789abcdef.cnmt.nca", nca(1, title_id)),
-                   ("fedcba9876543210fedcba9876543210.nca", nca(0, title_id))])
+def xci(title_id, updated=False):
+    """updated ("card"): its update put in too, whose ticket is all there is to read without keys."""
+    files = [("0123456789abcdef0123456789abcdef.cnmt.nca", nca(1, title_id)),
+             ("fedcba9876543210fedcba9876543210.nca", nca(0, title_id))]
+    if updated:
+        files += [("1123456789abcdef0123456789abcdef.cnmt.nca", nca(1, title_id | 0x800)),
+                  ("%016x%016x.tik" % (title_id | 0x800, 0xb), b"made-up ticket")]
+    secure = hfs0(files)
     root = hfs0([("update", hfs0([])), ("normal", hfs0([])), ("secure", secure)])
     head = bytearray(0xF000)
     head[0x100:0x104] = b"HEAD"
@@ -99,11 +105,11 @@ def xci(title_id):
 
 
 def main():
-    if len(sys.argv) not in (5, 6) or sys.argv[1] not in ("xci", "nsp") or sys.argv[5:] not in ([], ["noticket"]):
+    if len(sys.argv) not in (5, 6) or sys.argv[1] not in ("xci", "card", "nsp") or sys.argv[5:] not in ([], ["noticket"]):
         sys.exit(__doc__)
     title_id = int(sys.argv[3], 16)
     with open(sys.argv[2], "wb") as f:
-        f.write(xci(title_id) if sys.argv[1] == "xci" else nsp(title_id, sys.argv[5:] != ["noticket"]))
+        f.write(xci(title_id, sys.argv[1] == "card") if sys.argv[1] != "nsp" else nsp(title_id, sys.argv[5:] != ["noticket"]))
     with open(sys.argv[4], "w") as f:
         f.write("master_key_00 = 00112233445566778899aabbccddeeff\nheader_key = %s\n" % HEADER_KEY.hex())
 

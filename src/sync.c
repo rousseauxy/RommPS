@@ -2050,6 +2050,42 @@ void sync_nx_link(const profile_map *m, const char *path) {
     state_unlock();
 }
 
+static int nx_in_dir(const char *path, const char *dir) {
+    const size_t n = strlen(dir);
+    return n && !strncmp(path, dir, n) && path[n] == '/' && !strchr(path + n + 1, '/');
+}
+
+/* Puts one of a Switch emulator's files where the emulator looks for its
+ * kind, its record with it, once the emulator is closed. 1 when it moved. */
+static int nx_move(const profile_map *m, const char *path, const char *into, int rom, const char *kind, const char *said) {
+    const char *name = path_basename(path);
+    char to[PATH_MAX_LEN];
+    path_join(to, sizeof to, into, name);
+    if (!into[0] || nx_in_dir(path, into) || file_exists(to) || dir_exists(to) || !file_exists(path) || plat_is_mount(m->rom_dir))
+        return 0;
+    if (!emulator_closed(m)) {
+        /* Said once per file while it waits, not at every sync. */
+        static cJSON *told;
+        state_lock();
+        if (!told) told = cJSON_CreateObject();
+        const int first = told && !cJSON_GetObjectItemCaseSensitive(told, path);
+        if (first) cJSON_AddTrueToObject(told, path);
+        state_unlock();
+        if (first) LOGI("%s moves to %s once %s is closed", name, into, m->profile_name);
+        return 0;
+    }
+    if (mkdir_p(into) != 0 || move_file(path, to) != 0) {
+        LOGW("could not move %s to %s", path, into);
+        return 0;
+    }
+    state_lock();
+    state_rekey(path, to);
+    state_unlock();
+    LOGI("moved %s to %s, where %s looks for %s", name, into, m->profile_name, kind);
+    events_add("game", "moved", rom, to, m->profile_name, said);
+    return 1;
+}
+
 /* Switch updates and DLC whose names don't say so ("Animal Crossing New
  * Horizons v3.0.3.nsp", an entry of its own in RomM) came down into the
  * games folder as games before anyone looked inside them, and synced their
@@ -2082,8 +2118,24 @@ static void nx_settle(const profile_map *maps, int n) {
         state_unlock();
         /* What each is, games too, before any is matched with its game. */
         uint64_t *ids = calloc((size_t)(np ? np : 1), sizeof *ids);
-        for (int k = 0; ids && k < np; k++)
-            if (file_exists(paths[k]) || dir_exists(paths[k])) ids[k] = sync_nx_title(m, paths[k], 0);
+        for (int k = 0; ids && k < np; k++) {
+            if (!file_exists(paths[k]) && !dir_exists(paths[k])) continue;
+            ids[k] = sync_nx_title(m, paths[k], 0);
+            /* A cartridge dump taken for the update inside it, before the keys
+             * were here: read again, and back with the games. */
+            if (!ext_in_list(paths[k], ".xci,.xcz")) continue;
+            if (nx_is_addon(ids[k])) {
+                const uint64_t now = sync_nx_title(m, paths[k], 1);
+                if (now) ids[k] = now;
+            }
+            if (switchid_kind_of(ids[k]) != SWITCHID_GAME || nx_in_dir(paths[k], m->rom_dir) ||
+                !(nx_in_dir(paths[k], m->update_dir) || nx_in_dir(paths[k], m->dlc_dir)))
+                continue;
+            state_lock();
+            const int rom = (int)jget_num(state_entry("roms", paths[k]), "rom_id", 0);
+            state_unlock();
+            changed += nx_move(m, paths[k], m->rom_dir, rom, "games", "A game, back into the games folder");
+        }
         for (int k = 0; ids && k < np; k++) {
             if (!nx_is_addon(ids[k])) continue;
             const char *name = path_basename(paths[k]);
@@ -2112,35 +2164,9 @@ static void nx_settle(const profile_map *maps, int n) {
             }
             state_unlock();
             const char *into = update ? m->update_dir : m->dlc_dir;
-            char dir[PATH_MAX_LEN], to[PATH_MAX_LEN];
-            str_copy(dir, sizeof dir, paths[k]);
-            char *slash = strrchr(dir, '/');
-            if (slash) *slash = 0;
-            path_join(to, sizeof to, into, name);
-            if (rom <= 0 || !into[0] || strcmp(dir, m->rom_dir) != 0 || !strcmp(into, m->rom_dir) || file_exists(to) ||
-                dir_exists(to) || !file_exists(paths[k]) || plat_is_mount(m->rom_dir))
-                continue;
-            if (!emulator_closed(m)) {
-                /* Said once per file while it waits, not at every sync. */
-                static cJSON *told;
-                state_lock();
-                if (!told) told = cJSON_CreateObject();
-                const int first = told && !cJSON_GetObjectItemCaseSensitive(told, paths[k]);
-                if (first) cJSON_AddTrueToObject(told, paths[k]);
-                state_unlock();
-                if (first) LOGI("%s moves to %s once %s is closed", name, into, m->profile_name);
-                continue;
-            }
-            if (mkdir_p(into) != 0 || move_file(paths[k], to) != 0) {
-                LOGW("could not move %s to %s", paths[k], into);
-                continue;
-            }
-            state_lock();
-            state_rekey(paths[k], to);
-            state_unlock();
-            LOGI("moved %s to %s, where %s looks for %s", name, into, m->profile_name, update ? "updates" : "DLC");
-            events_add("game", "moved", rom, to, m->profile_name, update ? "An update, into the updates folder" : "DLC, into its folder");
-            changed++;
+            if (rom > 0 && nx_in_dir(paths[k], m->rom_dir))
+                changed += nx_move(m, paths[k], into, rom, update ? "updates" : "DLC",
+                                   update ? "An update, into the updates folder" : "DLC, into its folder");
         }
         if (changed) {
             state_lock();
