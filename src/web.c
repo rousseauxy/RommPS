@@ -966,12 +966,13 @@ static cJSON *fs_folders(const char *path, char *err, int en) {
 /* Packages on their way to the console's installer. It takes a package from
  * a web address and refuses the same file by path, so it gets it from us,
  * over loopback, in the ranges it asks for. The fetch starts after the
- * install call has returned and can run for an hour: an offer stays until
- * newer ones push it out. */
+ * install call has returned, one package after the other, and can run for
+ * hours: an offer stays for as long as we run. Dropping one the console
+ * still has to fetch fails that install (0x80b22404 in its downloads). */
 static int g_port, g_srv = -1;
-#define OFFERS 8
-static struct { char key[20], path[PATH_MAX_LEN]; long long sent; time_t last; } g_offers[OFFERS];
-static int g_offer_next;
+typedef struct { char key[20], path[PATH_MAX_LEN]; long long sent; time_t last; } offer;
+static offer *g_offers;
+static int g_offer_n, g_offer_cap;
 static pthread_mutex_t g_offer_lock = PTHREAD_MUTEX_INITIALIZER;
 
 int web_offer_file(const char *path, char *url, size_t n) {
@@ -984,11 +985,20 @@ int web_offer_file(const char *path, char *url, size_t n) {
     if (g_srv < 0) return -1;
     pthread_mutex_lock(&g_offer_lock);
     int at = -1;
-    for (int i = 0; i < OFFERS; i++)
+    for (int i = 0; i < g_offer_n; i++)
         if (!strcmp(g_offers[i].path, path)) at = i;
     if (at < 0) {
-        at = g_offer_next;
-        g_offer_next = (g_offer_next + 1) % OFFERS;
+        if (g_offer_n == g_offer_cap) {
+            const int cap = g_offer_cap ? g_offer_cap * 2 : 8;
+            offer *grown = realloc(g_offers, sizeof *grown * (size_t)cap);
+            if (!grown) {
+                pthread_mutex_unlock(&g_offer_lock);
+                return -1;
+            }
+            g_offers = grown;
+            g_offer_cap = cap;
+        }
+        at = g_offer_n++;
         str_copy(g_offers[at].path, sizeof g_offers[at].path, path);
         g_offers[at].sent = 0;
         g_offers[at].last = time(NULL);
@@ -1002,8 +1012,8 @@ int web_offer_file(const char *path, char *url, size_t n) {
 int web_offer_progress(const char *path, long long *sent, time_t *last) {
     int rc = -1;
     pthread_mutex_lock(&g_offer_lock);
-    for (int i = 0; i < OFFERS; i++)
-        if (g_offers[i].key[0] && !strcmp(g_offers[i].path, path)) {
+    for (int i = 0; i < g_offer_n; i++)
+        if (!strcmp(g_offers[i].path, path)) {
             *sent = g_offers[i].sent;
             *last = g_offers[i].last;
             rc = 0;
@@ -1014,7 +1024,7 @@ int web_offer_progress(const char *path, long long *sent, time_t *last) {
 
 static void offer_sent(const char *key, long long n) {
     pthread_mutex_lock(&g_offer_lock);
-    for (int i = 0; i < OFFERS; i++)
+    for (int i = 0; i < g_offer_n; i++)
         if (!strcmp(g_offers[i].key, key)) {
             g_offers[i].sent += n;
             g_offers[i].last = time(NULL);
@@ -1033,7 +1043,7 @@ static void send_offer(const request *r) {
     char path[PATH_MAX_LEN] = "", key[20] = "";
     sscanf(r->path, "/pkg/%19[0-9a-f]/", key);
     pthread_mutex_lock(&g_offer_lock);
-    for (int i = 0; i < OFFERS && key[0]; i++)
+    for (int i = 0; i < g_offer_n && key[0]; i++)
         if (!strcmp(g_offers[i].key, key)) str_copy(path, sizeof path, g_offers[i].path);
     pthread_mutex_unlock(&g_offer_lock);
     struct stat st;

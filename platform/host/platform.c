@@ -18,6 +18,7 @@
 
 #include "platform.h"
 #include "util.h"
+#include "web.h"
 
 static char g_data[PATH_MAX_LEN];
 
@@ -183,6 +184,12 @@ int plat_install_package(const char *path, const char *name, char *err, size_t e
     if (!f) return -1;
     fprintf(f, "%s\n", path);
     fclose(f);
+    char url[128];
+    path_join(p, sizeof p, g_data, "offers");
+    if (file_exists(p) && web_offer_file(path, url, sizeof url) == 0 && (f = fopen(p, "a"))) {
+        fprintf(f, "%s %s\n", url, path);
+        fclose(f);
+    }
     return 0;
 }
 

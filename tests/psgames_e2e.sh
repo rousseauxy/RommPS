@@ -239,4 +239,16 @@ mkdir -p "$T/apps/CUSA00903"; touch "$T/apps/CUSA00903/app.json"
 [[ -f "$T/games/PS4/Fourth [CUSA00903].pkg" && ! -s "$T/games/PS4/Fourth [CUSA00903].pkg" ]] || fail "an installed game gets its empty file: $(ls -la "$T/games/PS4")"
 [[ ! -s "$T/data/installs" || "$(grep -c Fourth "$T/data/installs")" == 0 ]] || fail "a game that's installed already was installed again"
 
+echo "15. a game of many packages: the console can still fetch every one after all are handed over"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':734,'platform_id':73,'name':'Fifth','fs_name':'Fifth [CUSA00904]','files':[
+  {'id':7340+i,'file_name':'UP0001-CUSA00904_00-FIFTH%011d-A0100-V0100.pkg' % i,'sub':'','content':'package %d' % i} for i in range(14)]}))")"
+[[ "$(item 73 734 68)" == "False True None" ]] || fail "a folder of packages is a package game: $(item 73 734 68)"
+: > "$T/data/offers"
+post /api/download '{"rom_id":734,"name":"Fifth"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 734)" == done* ]] && break; sleep 0.25; done
+[[ "$(grep -c CUSA00904 "$T/data/offers")" == 14 ]] || fail "all 14 packages must go over: $(job 734) $(cat "$T/data/offers")"
+while read -r url path; do
+  curl -sf "$url" | cmp -s - "$path" || fail "the console can't fetch $(basename "$path") any more"
+done < "$T/data/offers"
+
 echo PASS
