@@ -74,6 +74,9 @@ static int emulators_closed(const char *title) {
 
 static int is_emulator(const char *title) { return any_map(is_app, title); }
 
+/* An emulator whose app nobody could tell: it may be any app. */
+static int no_app(const profile_map *m, const char *title) { return !m->console_games && !m->app_title[0]; }
+
 #define PEOPLE 16
 
 static void active_account(char *out, size_t n) {
@@ -327,8 +330,10 @@ void users_tick(const char *title) {
              * really is their game. Saving in it stomps on their save, and it's on
              * us to say so loudly, because the PS5 sure as hell won't. */
             const char *them = whose[0] ? whose : "Someone else", *you = name[0] ? name : "yours";
-            LOGI("%s is open with %s's saves, waiting for it to close", title, them);
-            plat_notify("%s: %s's saves are in this game\nDon't save. Quit it and %s's come back", plat_product(), them, you);
+            LOGI("%s is open, %s's saves wait for it to close", title, them);
+            /* Any other app has none of the saves that change hands. */
+            if (is_emulator(title) || any_map(no_app, ""))
+                plat_notify("%s: %s's saves are in this game\nDon't save. Quit it and %s's come back", plat_product(), them, you);
         }
         return;
     }

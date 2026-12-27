@@ -32,7 +32,7 @@ start() {
   until_ok "the service didn't start" curl -sf "$API/api/status" -o /dev/null
 }
 
-RA="$T/RetroArch"; SV="$RA/saves/Snes9x"; ZELDA="$SV/Chrono Trigger (USA).srm"
+RA="$T/homebrew/PPSA99169"; SV="$RA/saves/Snes9x"; ZELDA="$SV/Chrono Trigger (USA).srm"
 mkdir -p "$RA/roms/snes" "$SV" "$RA/states/Snes9x" "$RA/saves/PPSSPP/PSP/SAVEDATA/ULUS10336DATA00" "$RA/system" "$T/data" "$T/homebrew"
 printf 'savefile_directory = ":/saves"\nsort_savefiles_enable = "true"\nsavestate_directory = ":/states"\nsort_savestates_enable = "true"\n' > "$RA/retroarch.cfg"
 cat > "$T/data/config.json" <<JSON
@@ -42,7 +42,7 @@ cat > "$T/data/config.json" <<JSON
    "bios_dir":"{root}/system","save_exts":".srm,.bin","state_exts":".state*","retroarch_cfg":"{root}/retroarch.cfg",
    "platforms":[{"romm":["snes"],"dir":"snes","emulator":"snes9x","core_name":"Snes9x"},
                 {"romm":["psp"],"dir":"psp","emulator":"ppsspp","core_name":"PPSSPP","save_layout":"psp"}]},
-  {"id":"xemu","name":"XPSemu","enabled":true,"root":"$T/xemu","rom_dir":"{root}/games",
+  {"id":"xemu","name":"XPSemu","enabled":true,"root":"$T/homebrew/PPSA99168","rom_dir":"{root}/games",
    "platforms":[{"romm":["xbox"],"emulator":"xemu","save_layout":"xbox"}]},
   {"id":"prosperoeden","name":"ProsperoEden","enabled":true,"root":"$T/eden","rom_dir":"{root}/roms",
    "platforms":[{"romm":["switch"],"emulator":"prosperoeden","save_layout":"switch","switch_users":"{root}/config/prosperoeden.json",
@@ -197,8 +197,15 @@ admin identity '{"user_id":1}'
 until_ok "busy" idle
 
 echo "6. an emulator open keeps its saves: they change hands once it closes"
-echo "PPSA00000" > "$T/data/foreground"
-until_ok "the game wasn't seen" eval '[[ "$(status "d[\"foreground\"]")" == PPSA00000 ]]'
+echo "PPSA00000" > "$T/data/foreground" # an app that's no emulator: the saves wait, but aren't in it
+until_ok "the app wasn't seen" eval '[[ "$(status "d[\"foreground\"]")" == PPSA00000 ]]'
+account "1cca6f82 Ben"; sleep 7
+has "$ZELDA" ana-2 || fail "her saves went while an app was open"
+grep -q "PPSA00000 is open" "$T/daemon.log" || fail "nothing waited for the app"
+grep -q "saves are in this game" "$T/daemon.log" && fail "told of saves in an app that has none"
+account "1cca6f81 Ana"; until_ok "Ana's back" is_who Ana
+echo "PPSA99169" > "$T/data/foreground"
+until_ok "the game wasn't seen" eval '[[ "$(status "d[\"foreground\"]")" == PPSA99169 ]]'
 account "1cca6f82 Ben"; sleep 7
 has "$ZELDA" ana-2 || fail "her saves went while the emulator had them"
 [[ "$(status "d['users']['waiting']")" == True ]] || fail "the clients aren't told"
