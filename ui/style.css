@@ -119,6 +119,7 @@ a { color: var(--accent-text); }
 .tgame { margin: 10px 0 10px 14px; }
 .tfile { margin: 4px 0 0 10px; word-break: break-all; }
 .noSaves .syncCol { display: none; }
+.phoneOnly { display: none; }
 /* Phones. Nothing above 640 px changes: the console and the desktop look the
  * same as ever. The worst of it was the page scrolling sideways, so that's
  * most of this: long names wrap, wide tables scroll inside themselves. */
@@ -126,6 +127,8 @@ a { color: var(--accent-text); }
   header { gap: 6px 12px; padding: 8px 12px; }
   header h1 { font-size: 19px; margin: 0; }
   #conn { flex: 1; min-width: 0; text-align: right; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .phoneOnly { display: inline; }
+  .wideOnly { display: none; }
   /* The tabs in one row under the name, swiped sideways if they don't fit. */
   nav { order: 1; width: 100%; flex-wrap: nowrap; gap: 4px; overflow-x: auto; scrollbar-width: none; }
   nav::-webkit-scrollbar { display: none; }

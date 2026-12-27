@@ -274,11 +274,17 @@ document.title = APP;
       <div class="row"><input id="moveSrv" autocomplete="off"><button class="primary" id="moveGo">Update</button></div>
       <div class="toggle"><input type="checkbox" id="tls"><label for="tls">Verify TLS certificate</label></div>
       <p class="err" id="moveErr"></p>
-      <h3>Client certificate (mTLS)</h3>
-      <div class="certBox" id="setCert"></div>
       <h3>Pairing</h3>
       <p id="againCode" style="display:none"></p>
       <div class="row"><button id="again">Pair again</button><button class="danger" id="forget">Unpair</button><button id="moveCancel">Close</button></div>
+      <details style="margin-top:12px">
+        <summary class="muted">Use a pairing code instead</summary>
+        <label for="againPcode">Pairing code from RomM (Profile, Client API Tokens)</label>
+        <div class="row"><input id="againPcode" placeholder="ABCD2345" autocomplete="off"><button id="againPair">Pair</button></div>
+        <p class="err" id="againErr"></p>
+      </details>
+      <h3>Client certificate (mTLS)</h3>
+      <div class="certBox" id="setCert"></div>
     </div>
     <div id="pkgFeeds">
     <h3>PS4 and PS5 packages</h3>
@@ -471,9 +477,14 @@ function pairAgain(s) {
   if (state.pairAgain && p.status === "ok") { state.pairAgain = false; toast("Paired"); }
   if (state.pairAgain && p.status === "error") { state.pairAgain = false; toast(p.message || "RomM didn't accept the pairing"); }
   $("againCode").style.display = state.pairAgain && p.status === "pending" ? "" : "none";
-  if (state.pairAgain && p.status === "pending") $("againCode").innerHTML = "Open <code>" + esc(p.verification_url) + "</code> and enter <b>" + esc(p.user_code) + "</b>";
-  if (state.pairAgain && p.status === "pending")
-    return '<div style="font-size:14px">Open ' + esc(p.verification_url) + ' and enter <b>' + esc(p.user_code) + '</b></div>';
+  if (state.pairAgain && p.status === "pending") {
+    // A link for whoever reads this on the phone they approve with; the
+    // address stays in sight for whoever reads it on the TV.
+    var link = /^https?:\/\//.test(p.verification_url) ? '<a target="_blank" rel="noopener" href="' + esc(p.verification_url) + '">' : "<a>";
+    var how = "Open " + link + esc(p.verification_url) + "</a> and enter <b>" + esc(p.user_code) + "</b>";
+    if ($("againCode").dataset.code !== p.user_code) { $("againCode").innerHTML = how; $("againCode").dataset.code = p.user_code; }
+    return '<div style="font-size:14px"><span class="wideOnly">' + how + '</span><span class="phoneOnly">' + link + "Approve in RomM</a>: <b>" + esc(p.user_code) + "</b></span></div>";
+  }
   return s.server_state === "signed_out" && !state.pairAgain ? '<div><button id="pairAgain">Pair again</button></div>' : "";
 }
 $("conn").onclick = function (e) {
@@ -1957,6 +1968,12 @@ $("moveGo").onclick = function () {
   }).then(function () { $("moveGo").disabled = false; });
 };
 $("again").onclick = function () { pairWith(state.status.server_url); };
+$("againPair").onclick = function () {
+  $("againErr").textContent = ""; $("againPair").disabled = true;
+  api("POST", "/api/pair/code", { server_url: state.status.server_url, code: $("againPcode").value.trim() }).then(function () {
+    state.pairAgain = false; $("againPcode").value = ""; $("moveBox").style.display = "none"; toast("Paired"); poll();
+  }).catch(function (e) { $("againErr").textContent = e.message; }).then(function () { $("againPair").disabled = false; });
+};
 $("forget").onclick = function () { if (confirm("Unpair from this RomM server? Files on the " + HERE + " are kept.")) api("POST", "/api/pair/forget").then(function () { poll(); showTab("pair"); }); };
 
 // Collapsible settings cards, collapsed until opened. The choice sticks per browser.
