@@ -1141,8 +1141,11 @@ static void smp_sources(const char *path, int depth, cJSON *out) {
 }
 
 /* ShadowMountPlus's list with these lines added (add) or taken out, every
- * other line as it was. 0 when the list holds what it should. */
+ * other line as it was. 0 when the list holds what it should. One at a time:
+ * two downloads that end together would each write it without the other's. */
 static int smp_list_edit(const char *list, const cJSON *lines, int add) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
     char *txt = read_file(list, NULL);
     size_t room = (txt ? strlen(txt) : 0) + 2, o = 0;
     const cJSON *l;
@@ -1151,6 +1154,7 @@ static int smp_list_edit(const char *list, const cJSON *lines, int add) {
     int changed = 0;
     if (!out) {
         free(txt);
+        pthread_mutex_unlock(&lock);
         return -1;
     }
     cJSON *have = cJSON_CreateArray();
@@ -1186,6 +1190,7 @@ static int smp_list_edit(const char *list, const cJSON *lines, int add) {
     }
     cJSON_Delete(have);
     const int rc = changed ? write_file_atomic(list, out, o) : 0;
+    pthread_mutex_unlock(&lock);
     free(out);
     free(txt);
     return rc;
