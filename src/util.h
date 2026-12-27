@@ -101,6 +101,7 @@ void str_template(char *out, size_t n, const char *tpl, const char *const *vars)
 
 void iso8601_utc(time_t t, char *out, size_t n);  /* 2026-09-29T15:26:00+00:00 */
 time_t iso8601_parse(const char *s);             /* 0 on failure */
+void iso8601_local(const char *s, char *out, size_t n); /* 2026-09-29 17:26 here, "" on failure */
 
 int md5_file_hex(const char *path, char out[33]);
 /* FNV-1a 64 of a file, 16 lower-case hex digits (PS5N64 names saves by it). */

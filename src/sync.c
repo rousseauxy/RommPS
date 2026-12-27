@@ -4566,7 +4566,16 @@ typedef struct {
     int unreachable; /* failed because the server never answered */
     int server_error; /* RomM answered with a 5xx: usually a hiccup, gone by the next try */
     char error[256];
+    int put_back; /* of uploaded: a restored save sent up again */
 } sync_result;
+
+/* The save put back last (sync_restore), until the next full sync has sent it
+ * up as the newest: that's part of the restore, not a save to tell of. Under g_run_lock. */
+static struct { int rom_id; char slot[96]; } g_put_back;
+
+static int is_put_back(const local_file *f) {
+    return g_put_back.rom_id && f->rom_id == g_put_back.rom_id && !strcmp(f->slot, g_put_back.slot);
+}
 
 /* A game played by several emulators that keep its save in the same format
  * (save_format) has one save: the newest of their copies goes to the others,
@@ -5073,11 +5082,13 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
             long ust = 0;
             if (do_upload(&c, f, session_id, overwrite, &ust) == 0) {
                 res->uploaded++;
+                const int again = is_put_back(f);
+                res->put_back += again;
                 if (last_rom != rom_id) roms_touched++;
                 last_rom = rom_id;
                 char kept[48];
                 snprintf(kept, sizeof kept, "Kept this %s's", plat_here());
-                events_add("save", "uploaded", rom_id, f->path, emu_name(f->map), overwrite ? kept : NULL);
+                if (!again) events_add("save", "uploaded", rom_id, f->path, emu_name(f->map), overwrite ? kept : NULL);
             } else if (ust == 409) {
                 /* The server copy changed since negotiate. */
                 record_conflict(f, op);
@@ -5293,6 +5304,7 @@ static void run_and_record(const char *reason, int only_rom, sync_result *r) {
         str_copy(r->error, sizeof r->error, whose);
     } else {
         run_sync(reason, only_rom, r);
+        if (!r->error[0] && !only_rom && !g_game_running) g_put_back.rom_id = 0;
     }
     g_running = 0;
     g_last_run = time(NULL);
@@ -5465,7 +5477,7 @@ static int sync_summary(const sync_result *r, char *out, size_t n) {
      * where they went. */
     const int down = r->downloaded - g_shared_bundles;
     struct { int count; const char *one, *many; } parts[] = {
-        {r->uploaded, "save uploaded", "saves uploaded"},       {down, "save downloaded", "saves downloaded"},
+        {r->uploaded - r->put_back, "save uploaded", "saves uploaded"},       {down, "save downloaded", "saves downloaded"},
         {r->states_up, "state uploaded", "states uploaded"},    {r->states_down, "state downloaded", "states downloaded"},
         {r->cards, "memory card uploaded", "memory cards uploaded"}, {r->cards_down, "memory card downloaded", "memory cards downloaded"},
         {r->conflicts, "conflict to resolve", "conflicts to resolve"}, {r->failed, "failed", "failed"}};
@@ -5601,6 +5613,9 @@ cJSON *sync_status_json(void) {
     cJSON_ArrayForEach(e, state_section("conflicts")) {
         cJSON *c = cJSON_Duplicate(e, 1);
         cJSON_AddStringToObject(c, "path", e->string);
+        char at[24];
+        iso8601_local(jget_str(e, "server_updated_at", ""), at, sizeof at);
+        cJSON_AddStringToObject(c, "server_updated_at_local", at);
         cJSON *rom = NULL, *r;
         cJSON_ArrayForEach(r, state_section("roms"))
             if ((int)jget_num(r, "rom_id", -1) == (int)jget_num(e, "rom_id", 0)) rom = r;
@@ -5916,6 +5931,15 @@ cJSON *sync_history(int rom_id, char *err, int en) {
             cJSON_AddStringToObject(o, "slot", jget_str(s, "slot", ""));
             cJSON_AddStringToObject(o, "emulator", jget_str(s, "emulator", ""));
             cJSON_AddStringToObject(o, "updated_at", jget_str(s, "updated_at", ""));
+            /* A save sent up again after a restore keeps its entry on RomM, with
+             * a new updated_at: it's from when it first went up. A state, or a
+             * save without a slot, is written over in place. */
+            const char *made = k == 0 && jget_str(s, "slot", "")[0] ? jget_str(s, "created_at", "") : "";
+            if (!made[0]) made = jget_str(s, "updated_at", "");
+            char local[24];
+            iso8601_local(made, local, sizeof local);
+            cJSON_AddStringToObject(o, "saved_at", made);
+            cJSON_AddStringToObject(o, "saved_at_local", local);
             cJSON_AddNumberToObject(o, "size", jget_num(s, "file_size_bytes", 0));
             const char *device = "";
             const cJSON *d;
@@ -6016,6 +6040,10 @@ int sync_restore(const char *kind, int id, char *err, int en) {
     if (rc == 0) {
         LOGI("restored %s %d to %s", kind, id, dest);
         events_add(is_state ? "state" : "save", "restored", rom_id, dest, r ? emu_name(r->map) : "", "Older version");
+        if (!is_state) {
+            g_put_back.rom_id = rom_id;
+            str_copy(g_put_back.slot, sizeof g_put_back.slot, jget_str(meta, "slot", c.slot));
+        }
     }
 done:
     scan_free(&c);

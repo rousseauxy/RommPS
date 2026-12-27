@@ -566,6 +566,13 @@ time_t iso8601_parse(const char *s) {
     return t;
 }
 
+void iso8601_local(const char *s, char *out, size_t n) {
+    const time_t t = iso8601_parse(s);
+    struct tm tm;
+    out[0] = 0;
+    if (t > 0 && localtime_r(&t, &tm)) strftime(out, n, "%Y-%m-%d %H:%M", &tm);
+}
+
 
 static void hex_digest(const unsigned char d[16], char out[33]) {
     static const char hx[] = "0123456789abcdef";

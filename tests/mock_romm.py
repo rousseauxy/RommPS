@@ -732,6 +732,14 @@ class H(BaseHTTPRequestHandler):
                     synced = DB["device_syncs"].get((dev, cur["id"])) if cur else None
                     if cur and (not synced or cur["updated_at"] > synced):
                         return self.reply(409, {"detail": "Slot has a newer save since your last sync"})
+                same = [x for x in DB["saves"].values() if slot and x["rom_id"] == rom_id and x["slot"] == slot
+                        and x["content_hash"] == content_hash(content)]
+                if same:  # RomM keeps the entry it has, as the newest
+                    s = max(same, key=lambda x: x["updated_at"])
+                    s["updated_at"] = NOW()
+                    if dev:
+                        DB["device_syncs"][(dev, s["id"])] = s["updated_at"]
+                    return self.reply(201, save_public(s))
                 s = new_save(rom_id, slot, qs("emulator"), name, content, dev)
                 if slot and qs("autocleanup") == "true":
                     keep = int(qs("autocleanup_limit", 10))

@@ -429,11 +429,23 @@ syncnow
 [[ "$(cat "$RA/states/Chrono Trigger (USA).state1")" == "web-ct" ]] || fail "the web state should land in the next free slot"
 old=$(curl -sf "$API/api/history?rom_id=10" | python3 -c "import json,sys; s=sorted(json.load(sys.stdin)['saves'], key=lambda x: x['updated_at']); print(s[0]['id'])")
 want="$(curl -sf "http://127.0.0.1:$MOCK_PORT/_admin/save_content?id=$old")"
+made=$(dump | python3 -c "import json,sys; print([s['created_at'] for s in json.load(sys.stdin)['saves'] if s['id']==$old][0])")
+told() { grep -cE '^[0-9]+ saves? uploaded' "$T/daemon.log" || true; }
+was=$(told)
 post /api/restore "{\"kind\":\"save\",\"id\":$old}" >/dev/null || fail "restore failed"
 [[ "$(cat "$RA/saves/Snes9x/Chrono Trigger (USA).srm")" == "$want" ]] || fail "restored save has the wrong content"
 newest() { dump | python3 -c "import json,sys; s=sorted([x for x in json.load(sys.stdin)['saves'] if x['rom_id']==10], key=lambda x: x['updated_at']); print(s[-1]['content'].strip())"; }
 for _ in $(seq 1 20); do [[ "$(newest)" == "$want" ]] && break; sleep 0.5; done
 [[ "$(newest)" == "$want" ]] || fail "restored save should upload as the newest version"
+version() { curl -sf "$API/api/history?rom_id=10" | python3 -c "
+import json,sys
+from datetime import datetime
+v=sorted(json.load(sys.stdin)['saves'], key=lambda x: x['updated_at'])
+for s in v: assert s['saved_at_local'] == datetime.fromisoformat(s['saved_at']).astimezone().strftime('%Y-%m-%d %H:%M'), s
+print(v[-1]['id'], v[-1]['saved_at'])"; }
+[[ "$(version)" == "$old $made" ]] || fail "a restored save keeps its entry and the time it was made: $(version), not $old $made"
+sleep 2
+[[ "$(told)" == "$was" ]] || fail "a restore was told of as an upload too"
 
 echo "11. per-game RetroArch overrides"
 echo "ISO" > "$RA/roms/ps2/Other.iso"; echo "other-card" > "$RA/saves/LRPS2/Other.ps2"

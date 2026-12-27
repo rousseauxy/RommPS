@@ -521,7 +521,7 @@ function renderStatus(s) {
   $("conflictCard").style.display = sy.conflicts.length ? "" : "none";
   $("conflicts").innerHTML = sy.conflicts.map(function (c) {
     return "<tr><td>" + esc(c.rom_name || ("Game " + c.rom_id)) + "<br><small class=muted>" + esc(c.path) + "</small></td>" +
-      "<td>" + fmtTime(c.local_mtime) + "</td><td>" + esc((c.server_updated_at || "").replace("T", " ").slice(0, 19)) + " UTC</td>" +
+      "<td>" + fmtTime(c.local_mtime) + "</td><td>" + esc(c.server_updated_at ? new Date(c.server_updated_at).toLocaleString() : "") + "</td>" +
       '<td><button class="small" data-keep="local" data-path="' + esc(c.path) + '">Keep this one</button> <button class="small" data-keep="server" data-path="' + esc(c.path) + '">Keep RomM</button></td></tr>';
   }).join("");
 
@@ -1567,10 +1567,12 @@ $("roms").onclick = function (ev) {
 $("biosBtn").onclick = function () { api("POST", "/api/download", { platform_id: state.scope.platform_id }).then(function () { toast("Downloading BIOS files"); }).catch(function (e) { toast(e.message, 1); }); };
 function historyTable(kind, list) {
   if (!list.length) return '<p class="muted">Nothing on RomM yet.</p>';
-  list.sort(function (a, b) { return b.updated_at < a.updated_at ? -1 : 1; });
-  return "<table><thead><tr><th>Saved</th><th>File</th><th>From</th><th>Size</th><th></th></tr></thead><tbody>" + list.map(function (x, i) {
-    var when = new Date(x.updated_at).toLocaleString();
-    return "<tr><td>" + esc(when) + (kind === "save" && i === 0 ? " " + pill("latest", "ok") : "") + '</td><td class="muted">' + esc(x.file_name) + "</td><td>" +
+  var made = function (x) { return x.saved_at || x.updated_at; };
+  var last = list.reduce(function (m, x) { return x.updated_at > m ? x.updated_at : m; }, "");
+  list.sort(function (a, b) { return made(b) < made(a) ? -1 : 1; });
+  return "<table><thead><tr><th>Saved</th><th>File</th><th>From</th><th>Size</th><th></th></tr></thead><tbody>" + list.map(function (x) {
+    var when = new Date(made(x)).toLocaleString();
+    return "<tr><td>" + esc(when) + (kind === "save" && x.updated_at === last ? " " + pill("current", "ok") : "") + '</td><td class="muted">' + esc(x.file_name) + "</td><td>" +
       esc(x.device || x.emulator || "") + "</td><td>" + fmtSize(x.size) + '</td><td><button class="small" data-restore-kind="' + kind + '" data-restore-id="' + x.id + '">Restore</button></td></tr>';
   }).join("") + "</tbody></table>";
 }

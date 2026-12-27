@@ -68,10 +68,14 @@ std::string ago(double t)
     return text;
 }
 
-// "2026-10-14T06:53:37+00:00" as "2026-10-14 06:53 UTC".
-std::string when(const char *iso)
+// When RomM got it, in the console's time ("<key>_local", "2026-10-14 08:53"); a
+// service without that only has "2026-10-14T06:53:37+00:00": "2026-10-14 06:53 UTC".
+std::string when(const cJSON *o, const char *key)
 {
-    const std::string s = iso ? iso : "";
+    const char *local = str(o, (std::string(key) + "_local").c_str());
+    if (*local)
+        return local;
+    const std::string s = str(o, key);
     if (s.size() < 16)
         return s;
     return s.substr(0, 10) + " " + s.substr(11, 5) + " UTC";
@@ -232,7 +236,7 @@ void SyncView::load(App &app)
                 k.path = str(c, "path");
                 k.game = plain_text(*str(c, "rom_name") ? str(c, "rom_name") : base_name(k.path).c_str());
                 k.local = local_time(num(c, "local_mtime"));
-                k.server = when(str(c, "server_updated_at"));
+                k.server = when(c, "server_updated_at");
                 conflicts_.push_back(std::move(k));
             }
             if (!r.ok())
@@ -332,16 +336,21 @@ void SyncView::load(App &app)
                 std::vector<const cJSON *> versions;
                 const cJSON *v;
                 cJSON_ArrayForEach(v, list) versions.push_back(v);
-                std::sort(versions.begin(), versions.end(), [](const cJSON *a, const cJSON *b) {
-                    return std::string(str(a, "updated_at")) > std::string(str(b, "updated_at"));
-                });
+                // By when each was made; the one RomM got last (a restored one too) is the current one.
+                const auto made = [](const cJSON *x) { return std::string(str(x, "saved_at", str(x, "updated_at"))); };
+                std::sort(versions.begin(), versions.end(), [&](const cJSON *a, const cJSON *b) { return made(a) > made(b); });
+                std::string last;
+                for (const cJSON *x : versions)
+                    last = std::max(last, std::string(str(x, "updated_at")));
                 for (const cJSON *x : versions)
                 {
                     std::string from = *str(x, "device") ? str(x, "device") : str(x, "emulator");
                     std::string detail = plain_text(str(x, "file_name")) + "  \xC2\xB7  " + size_text(num(x, "size"));
                     if (!from.empty())
                         detail += "  \xC2\xB7  from " + plain_text(from.c_str());
-                    add({RowKind::action, when(str(x, "updated_at")), "Restore", detail}, k ? kRestoreState : kRestoreSave,
+                    if (k == 0 && last == str(x, "updated_at"))
+                        detail = "Current  \xC2\xB7  " + detail;
+                    add({RowKind::action, when(x, *str(x, "saved_at") ? "saved_at" : "updated_at"), "Restore", detail}, k ? kRestoreState : kRestoreSave,
                         static_cast<int>(num(x, "id")));
                 }
                 if (versions.empty())
