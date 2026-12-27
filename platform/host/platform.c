@@ -16,6 +16,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
+#include "esde.h"
 #include "platform.h"
 #include "util.h"
 
@@ -40,6 +41,7 @@ static plat_info_t INFO = {
     .mednafen_root = "/data/homebrew/Mednafen",
     .can_relaunch = 1,
     .self_update = 1, /* ROMM_SYNC_SELF_UPDATE=0 tests the PS5's way */
+    .esde_dirs = esde_retroarch_dirs,
 };
 
 const plat_info_t *plat_info(void) { return &INFO; }

@@ -25,6 +25,7 @@
 
 #include "cJSON.h"
 #include "console.h"
+#include "esde.h"
 #include "ps5.h"
 #include "util.h" /* APP_VERSION */
 #include "web.h"
@@ -147,6 +148,7 @@ static plat_info_t INFO = {
     .app_asset = ROMMPS_ID ".zip",
     .app_manifest = "manifest-app.json",
     .app_manifest_sig = "manifest-app.sig",
+    .esde_dirs = esde_retroarch_dirs,
 };
 
 static int is_dir(const char *path) {

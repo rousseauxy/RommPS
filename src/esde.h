@@ -20,6 +20,10 @@
 
 void esde_init(void);
 
+/* plat_info()->esde_dirs where ES-DE comes inside RetroArch's app (PS5
+ * RetroArch 3.0 and newer): that of each RetroArch in use here. */
+int esde_retroarch_dirs(char (*roms)[1024], char (*media)[1024], int max);
+
 /* The games here changed (a download, a removal, a move): look again soon. */
 void esde_wake(void);
 

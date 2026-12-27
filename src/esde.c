@@ -85,6 +85,48 @@ static int paired(void) {
     return on;
 }
 
+/* A setting from the ES-DE in RetroArch's app at root (<string
+ * name="ROMDirectory" value="/app0/content" />), /app0 being that app's
+ * folder. 0 if it isn't a full path. */
+static int app_setting(const char *txt, const char *root, const char *name, char *out, size_t n) {
+    char key[64];
+    snprintf(key, sizeof key, "name=\"%s\"", name);
+    const char *at = strstr(txt, key), *val = at ? strstr(at, "value=\"") : NULL;
+    if (!val) return 0;
+    val += 7;
+    int l = (int)strcspn(val, "\"\n");
+    while (l > 1 && val[l - 1] == '/') l--;
+    if (val[0] != '/') return 0;
+    if (l >= 5 && !strncmp(val, "/app0", 5) && (l == 5 || val[5] == '/'))
+        return fits(out, n, snprintf(out, n, "%s%.*s", root, l - 5, val + 5));
+    return fits(out, n, snprintf(out, n, "%.*s", l, val));
+}
+
+int esde_retroarch_dirs(char (*roms)[1024], char (*media)[1024], int max) {
+    char roots[MAX_INSTALLS][PATH_MAX_LEN];
+    int nr = 0, n = 0;
+    config_lock();
+    const cJSON *p;
+    cJSON_ArrayForEach(p, g_cfg.profiles) {
+        const char *root = jget_str(p, "root", "");
+        if (nr < MAX_INSTALLS && root[0] && !strncmp(jget_str(p, "id", ""), "retroarch", 9) &&
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "enabled")))
+            str_copy(roots[nr++], sizeof roots[0], root);
+    }
+    config_unlock();
+    for (int i = 0; i < nr && n < max; i++) {
+        char path[PATH_MAX_LEN];
+        path_join(path, sizeof path, roots[i], "es-de/ES-DE/settings/es_settings.xml");
+        char *txt = read_file(path, NULL);
+        if (!txt) continue; /* no ES-DE in this one, or it has never been started */
+        if (app_setting(txt, roots[i], "ROMDirectory", roms[n], sizeof roms[n]) &&
+            app_setting(txt, roots[i], "MediaDirectory", media[n], sizeof media[n]) && dir_exists(roms[n]))
+            n++;
+        free(txt);
+    }
+    return n;
+}
+
 static int busy(void) { return sync_game_running() || sync_is_running() || library_busy(); }
 
 /* What a folder game's files ES-DE lists inside it, the ones that get

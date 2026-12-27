@@ -1606,6 +1606,21 @@ sleep 1.1; curl -sf "$API/api/status" >/dev/null; sleep 1.1
   || fail "a game RetroArch's folder rename took along must still be on the console"
 grep -q "the games' records follow" "$T/daemon.log" || fail "the records didn't follow RetroArch's rename"
 
+echo "26c. the ES-DE inside RetroArch 3.0 gets RomM's artwork where its own settings say, never over its own"
+wait_for() { for _ in $(seq 1 60); do eval "$1" && return 0; sleep 0.5; done; fail "$2"; }
+ART="Super Metroid (USA)"
+[[ -f "$HB/content/snes/$ART.sfc" ]] || fail "this test needs $ART in ES-DE's snes folder"
+[[ ! -e "$HB/library" ]] || fail "no artwork before ES-DE has been started"
+mkdir -p "$HB/es-de/ES-DE/settings" "$HB/library/snes/screenshots"
+echo users-shot > "$HB/library/snes/screenshots/$ART.png"
+printf '<?xml version="1.0"?>\n<string name="MediaDirectory" value="/app0/library" />\n<string name="ROMDirectory" value="/app0/content/" />\n' \
+  > "$HB/es-de/ES-DE/settings/es_settings.xml"
+post /api/download '{"rom_id":12,"name":"EarthBound"}' >/dev/null
+wait_for '[[ -s "$HB/library/snes/covers/$ART.png" ]]' "ES-DE didn't get the cover: $(find "$HB/library")"
+wait_for '[[ -s "$HB/library/snes/marquees/$ART.png" && -s "$HB/library/snes/3dboxes/$ART.png" ]]' "ES-DE didn't get the logo and the 3D box"
+[[ "$(cat "$HB/library/snes/screenshots/$ART.png")" == users-shot && ! -e "$HB/library/snes/screenshots/$ART.jpg" ]] \
+  || fail "ES-DE's own screenshot must stay the only one"
+
 echo "27. the device name: the console's own unless one is set, and RomM is told"
 # A name set in the web UI goes to RomM at the next sync; clearing it goes
 # back to the console's own (the host build has none: "PlayStation 5").
