@@ -170,10 +170,10 @@ void Api::get(const std::string &path, Callback done, int timeout_ms) {
     wake_.notify_one();
 }
 
-void Api::post(const std::string &path, const std::string &json_body, Callback done) {
+void Api::post(const std::string &path, const std::string &json_body, Callback done, int timeout_ms) {
     {
         std::lock_guard<std::mutex> g(lock_);
-        queue_.push_back(Job{"POST", path, json_body.empty() ? "{}" : json_body, std::move(done), {}});
+        queue_.push_back(Job{"POST", path, json_body.empty() ? "{}" : json_body, std::move(done), {}, timeout_ms});
     }
     wake_.notify_one();
 }

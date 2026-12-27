@@ -535,9 +535,9 @@ class App
     {
         (timeout_ms > 15000 ? slow_api_ : api_).get(path, std::move(done), timeout_ms);
     }
-    void post(const std::string &path, const std::string &body, Api::Callback done)
+    void post(const std::string &path, const std::string &body, Api::Callback done, int timeout_ms = 15000)
     {
-        api_.post(path, body, std::move(done));
+        (timeout_ms > 15000 ? slow_api_ : api_).post(path, body, std::move(done), timeout_ms);
     }
     void say(const std::string &message);
 

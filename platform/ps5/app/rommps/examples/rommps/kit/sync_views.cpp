@@ -25,6 +25,8 @@ using Json = std::unique_ptr<cJSON, void (*)(cJSON *)>;
 
 constexpr float kMargin = 96.0f;
 constexpr float kArmedFor = 4.0f;
+// Putting a save in place: a console game's can be hundreds of MB.
+constexpr int kPlacingMs = 15 * 60 * 1000;
 const Rect kRows{kMargin - 32, 300, 1792, 650};
 
 const char *str(const cJSON *o, const char *key, const char *fallback = "")
@@ -442,7 +444,8 @@ void SyncView::update(App &app, const hui::InputFrame &pad, float dt, hui::ui::F
                      app.say(r.ok() ? (local ? "Kept this " ROMM_HERE "'s save" : "Kept RomM's save") : "Couldn't settle it: " + r.message());
                      app.refresh_now();
                      load(app);
-                 });
+                 },
+                 kPlacingMs);
         break;
     }
     case kCancel:
@@ -469,7 +472,8 @@ void SyncView::update(App &app, const hui::InputFrame &pad, float dt, hui::ui::F
                      app.say(r.ok() ? "Restored. The current file was backed up" : "Couldn't restore it: " + r.message());
                      if (r.ok())
                          load(app);
-                 });
+                 },
+                 kPlacingMs);
         break;
     default:
         list_.refuse(feedback);

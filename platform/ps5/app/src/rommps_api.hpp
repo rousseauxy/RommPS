@@ -57,7 +57,7 @@ class Api {
 
     // timeout_ms: how long to wait for the answer (most come in well under a second).
     void get(const std::string &path, Callback done, int timeout_ms = 15000);
-    void post(const std::string &path, const std::string &json_body, Callback done);
+    void post(const std::string &path, const std::string &json_body, Callback done, int timeout_ms = 15000);
     // Runs the callbacks of finished requests. Call once per frame.
     void poll();
     // Requests sent and not yet delivered by poll().
