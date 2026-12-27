@@ -1441,7 +1441,9 @@ function romButton(g) {
   if (!platformOf(g).profile) return "";
   var j = romJob(g);
   if (j) return "<button disabled>" + jobLabel(j) + "</button>";
-  if (g.installed) return playButton(g) + '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button> <button class="danger" data-del="' + g.id + '">Remove</button>';
+  var hist = '<button class="icon" data-hist="' + g.id + '" title="History" aria-label="History">' + CLOCK_ICON + '</button>';
+  if (g.no_file) return (g.installed ? playButton(g) : "") + hist; // RomM has no file: nothing to download, and nothing to put back
+  if (g.installed) return playButton(g) + hist + ' <button class="danger" data-del="' + g.id + '">Remove</button>';
   if (g.archived) return '<button data-archived="' + g.id + '">Archived</button>';
   return '<button class="primary" data-dl="' + g.id + '" data-name="' + esc(g.name || "") + '" data-cover="' + esc(g.cover || "") + '">Download</button>';
 }
@@ -1459,10 +1461,11 @@ function romPlatform(g) {
   var p = platformOf(g);
   return (p.name || "") + (p.profile ? "" : " · No emulator");
 }
+function sizeText(g) { return g.no_file ? "No file on RomM" : fmtSize(g.size); }
 function romStatus(g) {
   var j = romJob(g);
   if (j) return pill(jobLabel(j), "warn");
-  return g.installed ? pill("Downloaded", "ok") : "";
+  return g.installed ? pill(g.no_file ? "Installed" : "Downloaded", "ok") : "";
 }
 // Updates the open platform as downloads progress, keeping focus on the same game.
 function syncLibraryDownloads(list) {
@@ -1487,7 +1490,7 @@ function renderRoms() {
     $("roms").innerHTML = '<table class="romtable"><thead><tr><th></th><th>Name</th><th>File</th><th>Size</th><th></th><th></th></tr></thead><tbody>' +
       items.map(function (g) {
         return '<tr data-rom="' + g.id + '"><td>' + (g.cover ? '<img alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "") + "</td>" +
-          "<td>" + esc(g.name) + (g.version ? '<div class="muted">' + esc(versionText(g)) + "</div>" : "") + (romPlatform(g) ? '<div class="muted">' + esc(romPlatform(g)) + "</div>" : "") + '</td><td class="muted">' + esc(g.fs_name) + "</td><td>" + fmtSize(g.size) + "</td><td>" + romStatus(g) + "</td><td>" + heart(g) + " " + romButton(g) + "</td></tr>";
+          "<td>" + esc(g.name) + (g.version ? '<div class="muted">' + esc(versionText(g)) + "</div>" : "") + (romPlatform(g) ? '<div class="muted">' + esc(romPlatform(g)) + "</div>" : "") + '</td><td class="muted">' + esc(g.fs_name) + "</td><td>" + sizeText(g) + "</td><td>" + romStatus(g) + "</td><td>" + heart(g) + " " + romButton(g) + "</td></tr>";
       }).join("") + "</tbody></table>";
     return;
   }
@@ -1495,7 +1498,7 @@ function renderRoms() {
     var cover = g.cover ? 'style="background-image:url(\'' + coverUrl(g) + '\')"' : "";
     var j = romJob(g);
     var badge = j ? '<span class="badge dl">' + jobLabel(j) + "</span>" : g.installed ? '<span class="badge">Downloaded</span>' : "";
-    return '<div class="rom" data-rom="' + g.id + '"><div class="cover" ' + cover + ">" + badge + heart(g) + '</div><div class="t">' + esc(g.name) + '</div><div class="s">' + (romPlatform(g) ? esc(romPlatform(g)) + " · " : "") + (g.version ? esc(g.version) + " · " : "") + fmtSize(g.size) + "</div>" + (g.installed && !romJob(g) ? '<div class="btns">' + romButton(g) + "</div>" : romButton(g)) + "</div>";
+    return '<div class="rom" data-rom="' + g.id + '"><div class="cover" ' + cover + ">" + badge + heart(g) + '</div><div class="t">' + esc(g.name) + '</div><div class="s">' + (romPlatform(g) ? esc(romPlatform(g)) + " · " : "") + (g.version ? esc(g.version) + " · " : "") + sizeText(g) + "</div>" + (g.installed && !romJob(g) ? '<div class="btns">' + romButton(g) + "</div>" : romButton(g)) + "</div>";
   }).join("") + "</div>";
 }
 // The list is a window of games starting at state.start; the A-Z ribbon either
@@ -1699,8 +1702,8 @@ function installedRow(g) {
   var cover = g.cover ? '<img class="instCover" alt="" loading="lazy" src="' + coverUrl(g) + '" onerror="this.style.visibility=\'hidden\'">' : "";
   return '<div class="dl-item installed-item"><div class="row">' + cover +
     '<div style="flex:1"><div class="t"><b>' + esc(g.name) + "</b></div>" +
-    '<div class="meta">' + fmtSize(g.size) + " · played " + ago(g.played) + "</div></div>" +
-    playButton(g) + '<button class="small" data-del="' + g.id + '">Delete</button></div></div>';
+    '<div class="meta">' + (g.no_file && !g.size ? "No file on RomM" : fmtSize(g.size)) + " · played " + ago(g.played) + "</div></div>" +
+    playButton(g) + (g.no_file ? "" : '<button class="small" data-del="' + g.id + '">Delete</button>') + "</div></div>";
 }
 function loadInstalled() {
   // Platform names: fetched once, before the list if they aren't cached yet;

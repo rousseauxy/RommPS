@@ -15,6 +15,8 @@
 #   - nothing moves either way while the game is open
 #   - RomM's newer save goes over the one the console has, never onto a game
 #     that has none yet, and never a save that isn't the console's own kind
+#   - a game RomM has no file of, but the console has installed, syncs too:
+#     it can be played, not downloaded or removed
 #   make host && tests/psgames_e2e.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -247,5 +249,30 @@ mkdir -p "$T/apps/CUSA00903"
 [[ "$(item 73 733 67)" == "True True True" ]] || fail "a game installed on the console must read as installed: $(item 73 733 67)"
 [[ -f "$T/games/PS4/Fourth [CUSA00903].pkg" && ! -s "$T/games/PS4/Fourth [CUSA00903].pkg" ]] || fail "an installed game gets its empty file: $(ls -la "$T/games/PS4")"
 [[ ! -s "$T/data/installs" || "$(grep -c Fourth "$T/data/installs")" == 0 ]] || fail "a game that's installed already was installed again"
+
+echo "15. a game RomM has no file of: played and synced when it's installed, never downloaded or removed"
+admin rom '{"id":753,"platform_id":74,"name":"From the: Store","fs_name":"From the Store","is_physical":true,"title_id":"PPSA00918"}'
+admin rom '{"id":754,"platform_id":74,"name":"On a Shelf","fs_name":"On a Shelf","is_physical":true,"title_id":"PPSA00919"}'
+mkdir -p "$T/apps/PPSA00918"; touch "$T/apps/PPSA00918/app.json"
+mkdir -p "$ME/savedata_prospero/PPSA00918"; printf bought > "$ME/savedata_prospero/PPSA00918/sdimg_store"
+bare() { curl -sf "$API/api/roms?platform_id=74&limit=$2" | python3 -c "
+import json,sys; g=[i for i in json.load(sys.stdin)['items'] if i['id'] == $1][0]; print(g.get('no_file'), g.get('installed'))"; }
+[[ "$(bare 753 64)/$(bare 754 64)" == "True True/True False" ]] || fail "installed or not, there's no file: $(bare 753 64) / $(bare 754 64)"
+curl -sf "$API/api/roms/753/on_console" | grep -q '"play":\[{' || fail "an installed game can be played: $(curl -sf "$API/api/roms/753/on_console")"
+curl -sf "$API/api/roms/754/on_console" | grep -q '"play":\[\]' || fail "one that isn't can't: $(curl -sf "$API/api/roms/754/on_console")"
+for _ in $(seq 1 40); do [[ -n "$(units 753)" ]] && break; sleep 0.5; done # nobody asked for a sync
+[[ "$(units 754)" == "" ]] || fail "one that isn't installed has nothing to sync"
+[[ "$(units 753)" == "PPSA00918 "*"/sdimg_store=bought" ]] || fail "its saves must sync: $(units 753)"
+r=$(curl -s -X POST "$API/api/delete" -d '{"rom_id":753}')
+[[ "$r" == *"no file of this game"* ]] || fail "a game RomM can't give back must not go: $r"
+! grep -qs PPSA00918 "$T/data/uninstalls" || fail "it went to the console to uninstall"
+[[ -f "$T/apps/PPSA00918/app.json" ]] || fail "the game itself is gone"
+post /api/download '{"rom_id":754,"name":"On a Shelf"}' >/dev/null || true
+for _ in $(seq 1 40); do [[ "$(job 754)" == error* ]] && break; sleep 0.25; done
+[[ "$(job 754)" == "error|RomM has no file of this game" ]] || fail "there's nothing to download: $(job 754)"
+rm -r "$T/apps/PPSA00918"
+[[ "$(bare 753 65)" == "True False" ]] || fail "uninstalled on the console, it isn't here any more: $(bare 753 65)"
+[[ -z "$(find "$T/games" -name '*PPSA00918*')" ]] || fail "its empty file was left behind"
+
 
 echo PASS

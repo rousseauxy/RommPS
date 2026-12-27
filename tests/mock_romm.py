@@ -159,6 +159,8 @@ def rom_public(r):
                 "md5_hash": hashlib.md5(b"".join(f["content"] for f in r["files"])).hexdigest(),
                 "path_cover_small": cover, "path_cover_large": large}
     content = ("ROM:" + r["fs_name"]).encode()
+    if r.get("is_physical"):  # an entry without a file
+        content = b""
     return {**r, "fs_name_no_ext": stem, "fs_path": fs_path, "fs_size_bytes": len(content), "platform_slug": p["slug"],
             "platform_fs_slug": p["fs_slug"], "platform_display_name": p["name"], "has_multiple_files": False, "files": [],
             "md5_hash": hashlib.md5(content).hexdigest(),

@@ -67,6 +67,7 @@ struct Game
     bool archived = false; // a .rar (or any archive, for Switch) nothing here plays: not downloaded
     bool package = false;  // a package for the console's own installer: "Install", not "Download"
     bool app_installed = false; // a package here that the console has installed
+    bool no_file = false;  // RomM has no file of it (a disc, a game from the store): only its saves
     std::string version;   // what sets this version apart, when RomM has others of the game
     int versions = 0;      // how many versions RomM has, this one included; 0 if just one
     std::vector<int> siblings; // the other versions' ids

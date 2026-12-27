@@ -1232,6 +1232,10 @@ static void smp_list_game(const profile_map *m, const char *game, const char *na
     cJSON_Delete(lines);
 }
 
+/* An entry RomM keeps without a file ("physical": a disc, a game from the
+ * store): there's nothing to download, but its saves have a place. */
+static int no_file(const cJSON *rom) { return cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(rom, "is_physical")); }
+
 /* Whether a game RomM lists is a package: its one file, or one of its folder's. */
 static int rom_is_package(const cJSON *rom) {
     const cJSON *f;
@@ -1403,6 +1407,11 @@ static void run_rom_job(job *j) {
     cJSON *rom = romm_call("GET", path, NULL, &st);
     if (st != 200 || !rom) {
         job_end(j, JOB_ERROR, "could not load the game from RomM%s", "");
+        cJSON_Delete(rom);
+        return;
+    }
+    if (no_file(rom)) {
+        job_end(j, JOB_ERROR, "RomM has no file of this game%s", "");
         cJSON_Delete(rom);
         return;
     }
@@ -1875,7 +1884,8 @@ int library_queue_scope(const library_scope *scope, int *queued, int *skipped, c
             for (int k = 0; k < np && !ok; k++) ok = played[k] == plat;
             if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "not_game"))) continue;
             if (!ok || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "installed")) ||
-                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "archived"))) {
+                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "archived")) ||
+                cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "no_file"))) {
                 ++*skipped;
                 continue;
             }
@@ -1959,12 +1969,28 @@ int library_clear_finished(void) {
     return n;
 }
 
+/* An installed game whose entry on RomM has no file (adopt_installed). */
+static int has_no_file(int rom_id) {
+    const cJSON *e;
+    int yes = 0;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms"))
+        yes |= (int)jget_num(e, "rom_id", -1) == rom_id && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "no_file"));
+    state_unlock();
+    return yes;
+}
+
 /* A game that's already gone (deleted by hand, or its drive unplugged) counts
  * as removed: there's nothing left to fail on. */
 int library_delete_rom(int rom_id, char *err, int en) {
     /* 0 is what files RomM didn't match are recorded as: never theirs to delete. */
     if (rom_id <= 0) {
         snprintf(err, (size_t)en, "no game given");
+        return -1;
+    }
+    /* RomM couldn't give it back. */
+    if (has_no_file(rom_id)) {
+        snprintf(err, (size_t)en, "RomM has no file of this game to put back: remove it on the %s itself", plat_here());
         return -1;
     }
     /* One of the console's own games, installed: uninstalled first, and
@@ -3219,6 +3245,7 @@ cJSON *library_installed(int limit) {
             cJSON_AddStringToObject(o, "addon", kind == SWITCHID_UPDATE ? "update" : "dlc");
         cJSON_AddNumberToObject(o, "played", played);
         cJSON_AddStringToObject(o, "path", e->string); /* sized below, off the lock */
+        if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "no_file"))) cJSON_AddBoolToObject(o, "no_file", 1);
         cJSON_AddItemToArray(out, o);
     }
     state_unlock();
@@ -3418,13 +3445,44 @@ static nx_kind nx_found_as(int rom_id) {
     return k;
 }
 
+/* The game of an entry without a file isn't installed any more: its record
+ * and the empty file go, so it's not one of the console's either. */
+static void drop_if_gone(const cJSON *it, const char *title) {
+    char path[PATH_MAX_LEN] = "";
+    const cJSON *e;
+    if (detect_app_installed(title)) return;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms"))
+        if ((int)jget_num(e, "rom_id", -1) == (int)jget_num(it, "id", 0) && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(e, "no_file")))
+            str_copy(path, sizeof path, e->string);
+    if (path[0]) {
+        cJSON_DeleteItemFromObjectCaseSensitive(state_section("roms"), path);
+        state_save();
+    }
+    state_unlock();
+    if (path[0] && file_size(path) == 0) remove_file(path);
+}
+
 /* A game RomM lists as a package whose app the console already has (put
  * there by RommPS before RomM renamed or rescanned it, or by anything else)
  * is one of this console's: it gets the empty file and record an install
  * here leaves (library_settle_installs), so the library has it as installed
  * and its saves sync. The title id is the one in the file's name. */
 static void adopt_installed(const cJSON *it) {
+    char named[256];
     const char *fs = jget_str(it, "fs_name", "");
+    if (no_file(it)) {
+        /* No file on RomM (a disc, or bought from the store): the title id its
+         * entry has says which game it is, and goes in the name here. */
+        const char *title = jget_str(it, "title_id", "");
+        if (strlen(title) != 9 || !name_is_plain(title)) return;
+        snprintf(named, sizeof named, "%.200s [%s].pkg", jget_str(it, "name", title), title);
+        for (char *p = named; *p; p++)
+            if (strchr("/\\:*?\"<>|", *p) || (unsigned char)*p < ' ') *p = '_';
+        if (named[0] == '.') named[0] = '_';
+        fs = named;
+        drop_if_gone(it, title);
+    }
     const int rom_id = (int)jget_num(it, "id", 0);
     char id[16], dest[PATH_MAX_LEN], old[PATH_MAX_LEN] = "", stem[256];
     if (rom_id <= 0 || !str_ends_with_ci(fs, ".pkg") || strchr(fs, '/') || library_on_console(rom_id)) return;
@@ -3469,10 +3527,13 @@ static void adopt_installed(const cJSON *it) {
             cJSON_DeleteItemFromObjectCaseSensitive(r, "installed_app");
             cJSON_AddBoolToObject(r, "installed_app", 1);
         }
+        cJSON_DeleteItemFromObjectCaseSensitive(r, "no_file");
+        if (no_file(it)) cJSON_AddBoolToObject(r, "no_file", 1);
         state_save();
         state_unlock();
         installed_changed();
         LOGI("%s is installed on the %s (%s): it's one of the library's installed games, and its saves sync", jget_str(it, "name", fs), plat_here(), id);
+        sync_request("game found");
     }
     profiles_free(maps);
 }
@@ -3522,8 +3583,10 @@ static int add_library_rom(const cJSON *it, const cJSON *page, int first, void *
         add_version(o, it); /* a Switch game's "versions" are its files: one card */
     }
     cJSON_AddItemToArray(cJSON_GetObjectItemCaseSensitive(out, "items"), o);
-    const int package = rom_is_package(it) && console_platform(jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
-    if (package) adopt_installed(it);
+    const int console = console_platform(jget_str(it, "platform_slug", ""), jget_str(it, "platform_fs_slug", ""));
+    const int package = console && rom_is_package(it);
+    if (package || (console && no_file(it))) adopt_installed(it);
+    if (no_file(it)) cJSON_AddBoolToObject(o, "no_file", 1); /* nothing to download */
     cJSON_AddBoolToObject(o, "installed", any_on_console(o));
     /* A package for the console's own installer: "Install", not "Download",
      * and whether the console has it installed once it's here. */

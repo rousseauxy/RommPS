@@ -1193,7 +1193,7 @@ void LibraryPage::draw_grid(hui::gfx::DrawList &list, const hui::ui::Fonts &font
         list.push_opacity(fade);
         ui::text(list, fonts.display, fonts.display.font->fit(g->name, 60, 1600), kMargin - 3 + 12.0f * (1.0f - fade), 268,
                  60, look.text);
-        std::string meta = human_size(g->size);
+        std::string meta = g->no_file ? "No file on RomM" : human_size(g->size);
         if (g->versions > 1)
             meta = std::to_string(g->versions) + " versions  \xC2\xB7  " + meta;
         if (!grid_search_.empty() || !own)
@@ -1221,9 +1221,9 @@ void LibraryPage::draw_grid(hui::gfx::DrawList &list, const hui::ui::Fonts &font
         }
         else
         {
-            // "Downloaded" when it is; with the details on the line above, the file and emulator follow.
+            // "Downloaded" when it is ("Installed" without a file on RomM); with the details on the line above, the file and emulator follow.
             const bool here = app.on_console(*g);
-            const float w = here ? ui::text(list, fonts.semibold, "Downloaded", kMargin, 352, 20, look.success) + 14 : 0.0f;
+            const float w = here ? ui::text(list, fonts.semibold, g->no_file ? "Installed" : "Downloaded", kMargin, 352, 20, look.success) + 14 : 0.0f;
             if (!about.empty())
                 ui::text(list, fonts.regular, fonts.regular.font->fit((here ? "\xC2\xB7  " : "") + meta, 20, 1200),
                          kMargin + w, 352, 20, look.muted);

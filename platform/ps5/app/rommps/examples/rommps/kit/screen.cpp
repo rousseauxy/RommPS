@@ -629,6 +629,8 @@ class RommPS final : public app::Concept
             actions.push_back({"Syncing saves", false, 0});
         else if (d && d->active())
             actions.push_back({"Hold to cancel download", true, 1});
+        else if (g && g->no_file)
+            actions.push_back({"Saves and states", true, 4}); // nothing to download, and RomM couldn't put it back
         else if (g && app_.on_console(*g))
         {
             // A package that's down and the console hasn't installed (it
@@ -1873,7 +1875,7 @@ class RommPS final : public app::Concept
             rommps::draw_cover(list, fonts, L, app_, &g, thumb, 1.0f, 10, false);
             ui::text(list, fonts.semibold, context_.fonts.semibold.font->fit(g.name, 28, 1160), kMargin + 96, y + 42,
                      28, L.text);
-            std::string meta = rommps::human_size(g.size);
+            std::string meta = g.no_file ? "No file on RomM" : rommps::human_size(g.size);
             if (!g.addon.empty()) // an update or DLC whose game isn't here, not a game of its own
                 meta = std::string(g.addon == "dlc" ? "DLC" : "Update") + "  \xC2\xB7  " + meta;
             Color meta_colour = L.muted;
@@ -2005,7 +2007,7 @@ class RommPS final : public app::Concept
         }
         // The download's size, and the achievements RomM knows of, after a cup.
         {
-            std::string size = rommps::human_size(g->size) + (g->multi ? ", several files" : "");
+            std::string size = g->no_file ? "No file on RomM" : rommps::human_size(g->size) + (g->multi ? ", several files" : "");
             if (info.updates || info.dlc)
                 size += " + " + std::string(info.updates ? "update" : "") + (info.updates && info.dlc ? " and " : "") +
                         (info.dlc ? std::to_string(info.dlc) + " DLC" : "");

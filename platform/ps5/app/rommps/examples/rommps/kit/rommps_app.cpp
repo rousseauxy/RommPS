@@ -1233,6 +1233,7 @@ void App::send_page(const std::string &key, int page)
                 game.archived = flag(g, "archived");
                 game.package = flag(g, "package");
                 game.app_installed = flag(g, "app_installed");
+                game.no_file = flag(g, "no_file");
                 game.version = plain(str(g, "version"));
                 game.versions = static_cast<int>(num(g, "versions"));
                 game.siblings.clear();
@@ -1336,6 +1337,7 @@ void App::refresh_installed()
             game.cover = str(g, "cover");
             game.size = num(g, "size");
             game.addon = str(g, "addon");
+            game.no_file = flag(g, "no_file");
             game.installed = true;
             ids.insert(game.id);
             list.push_back(std::move(game));
