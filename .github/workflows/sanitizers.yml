@@ -34,7 +34,7 @@ jobs:
       UBSAN_OPTIONS: log_path=${{ github.workspace }}/sanitizer/ubsan:print_stacktrace=1
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev
+      - run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev zlib1g-dev libsqlite3-dev
       - run: mkdir -p sanitizer
       - name: Build sanitized
         run: make host tools EXTRA_CFLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g"

@@ -188,7 +188,10 @@ static const char *slot_for(const scan_ctx *c, const profile_map *m, const char 
  * own, "autosave-mame": RetroArch's MAME zips never meet the arcade entry's
  * .srm saves in one slot. */
 static void bundle_slot(const scan_ctx *c, const profile_map *m, char *out, size_t n) {
-    if (m->apart) snprintf(out, n, "%s-%s", c->slot, m->emulator);
+    /* The console's saves went up as the images they are until 1.5.2, which
+     * open for one user of one console: those stay in the slot they had. */
+    if (!strcmp(m->save_layout, "psimg")) snprintf(out, n, "%s-%s-files", c->slot, m->emulator);
+    else if (m->apart) snprintf(out, n, "%s-%s", c->slot, m->emulator);
     else str_copy(out, n, c->slot);
 }
 
@@ -1509,6 +1512,8 @@ void sync_scan_local_roms(void) {
 }
 
 
+static void say_save_stays(const local_rom *r);
+
 static void backup_file(const scan_ctx *c, const char *path, int rom_id) {
     if (c->keep_backups <= 0 || !file_exists(path)) return;
     char dir[PATH_MAX_LEN], dst[PATH_MAX_LEN], sub[32];
@@ -1547,6 +1552,22 @@ static void backup_file(const scan_ctx *c, const char *path, int rom_id) {
         path_join(p, sizeof p, dir, names[i]);
         unlink(p);
     }
+}
+
+/* Whether the newest backup of a zip holds the same. One the console won't
+ * take comes down each sync, and would push the older backups out. */
+static int last_backup_same(const char *zip, int rom_id) {
+    char dir[PATH_MAX_LEN], newest[256] = "", path[PATH_MAX_LEN], ours[33], theirs[33];
+    const size_t len = strlen(path_basename(zip));
+    snprintf(dir, sizeof dir, "%s/backups/%d", plat_data_dir(), rom_id);
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    while (d && (de = readdir(d)))
+        if (!strncmp(de->d_name, path_basename(zip), len) && de->d_name[len] == '.' && strcmp(de->d_name, newest) > 0)
+            str_copy(newest, sizeof newest, de->d_name);
+    if (d) closedir(d);
+    path_join(path, sizeof path, dir, newest);
+    return newest[0] && zip_content_hash(zip, ours) == 0 && zip_content_hash(path, theirs) == 0 && !strcmp(ours, theirs);
 }
 
 /* Whether a save here (a bundle's "<dir>#<id>") was ever synced with RomM. */
@@ -1886,25 +1907,28 @@ static void save_ids_learn(const char *game_id, const char *ids) {
     state_unlock();
 }
 
-/* The console's own games: whether the game is open, its save data the
- * console's to write. Unknown counts as open while any game runs. */
-static int console_game_open(const local_rom *r, const char *game_id) {
-    if (!r->map->console_games) return 0;
+int sync_console_game_open(const char *game_id) {
     const int alive = plat_app_alive(game_id);
     return alive > 0 || (alive < 0 && g_game_running);
 }
 
-/* Whether a zip holds a console save image ("<title id>/sdimg_<name>"). */
-static int image_entry(const char *name, size_t nl) {
-    size_t at = nl;
-    while (at > 0 && name[at - 1] != '/') at--;
-    return nl - at > 6 && !strncmp(name + at, "sdimg_", 6);
+/* The console's own games: whether the game is open, its save data the
+ * console's to write. */
+static int console_game_open(const local_rom *r, const char *game_id) {
+    return r->map->console_games && sync_console_game_open(game_id);
 }
-static int image_stop(void *ctx, const unsigned char *p, size_t n) {
+
+/* Whether a zip holds the files of a console's save as we take them out
+ * ("<title id>/_rommps/<name>.json", pssave.h). */
+static int console_save_entry(const char *name, size_t nl) {
+    const char *at = memchr(name, '/', nl);
+    return at && nl - (size_t)(at - name) > 9 && !strncmp(at, "/_rommps/", 9);
+}
+static int console_save_stop(void *ctx, const unsigned char *p, size_t n) {
     (void)ctx, (void)p, (void)n;
     return 1;
 }
-static int zip_has_save_image(const char *zip) { return zip_stream_first(zip, image_entry, image_stop, NULL) != 1; }
+static int zip_has_console_save(const char *zip) { return zip_stream_first(zip, console_save_entry, console_save_stop, NULL) != 1; }
 
 static int bundle_for_rom(const local_rom *r, const char *game_id, bundle *b) {
     char bases[6][PATH_MAX_LEN], also[64] = "";
@@ -1916,6 +1940,7 @@ static int bundle_for_rom(const local_rom *r, const char *game_id, bundle *b) {
     }
     if (!strcmp(r->map->save_layout, "psp") || !strcmp(r->map->save_layout, "ps3")) save_ids_of(game_id, also, sizeof also);
     if (!strcmp(r->map->save_layout, "wiiu")) str_copy(also, sizeof also, r->map->wiiu_account);
+    if (console_game_open(r, game_id)) str_copy(also, sizeof also, "as-is");
     return n ? bundle_open(b, r->map->save_layout, game_id, also, bases, n) : -1;
 }
 
@@ -2430,7 +2455,7 @@ static int rom_game_id(const local_rom *r, char *out, size_t n) {
         /* Cut short, it'd name some other folder, or none: no id, then
          * (game_file_problem says why). */
         ok = folder_game_name(r->path, out, n) < n && out[0];
-    } else if (!strcmp(layout, "ps4")) {
+    } else if (!strcmp(layout, "ps4") || !strcmp(layout, "psimg")) {
         /* A disk image says nothing until the console has it mounted: its
          * name's word (or RomM's) is asked again until then. */
         const int image = r->map->console_games && gameid_ps_image(r->path, r->map->image_mounts, out, n) == 0;
@@ -2786,7 +2811,7 @@ static void fill_bundle_file(local_file *f, const scan_ctx *c, const local_rom *
     } else if (!strcmp(r->map->save_layout, "switch") || !strcmp(r->map->save_layout, "ryujinx") || !strcmp(r->map->save_layout, "nxslot") ||
                !strcmp(r->map->save_layout, "xbox") ||
                !strcmp(r->map->save_layout, "x360") || !strcmp(r->map->save_layout, "psvita") ||
-               !strcmp(r->map->save_layout, "ps4") || !strcmp(r->map->save_layout, "folder") ||
+               !strcmp(r->map->save_layout, "ps4") || !strcmp(r->map->save_layout, "psimg") || !strcmp(r->map->save_layout, "folder") ||
                !strcmp(r->map->save_layout, "scummvm")) {
         snprintf(f->upload_name, sizeof f->upload_name, "%s.zip", b->game_id);
     } else if (!strcmp(r->map->save_layout, "3ds") || !strcmp(r->map->save_layout, "wiiu")) {
@@ -2840,11 +2865,14 @@ static void scan_bundles(scan_ctx *c) {
             LOGD("%s is open: its save data waits until it's closed", id);
             continue;
         }
-        if (bundle_for_rom(r, id, &b) != 0) continue;
+        if (bundle_for_rom(r, id, &b) != 0) {
+            if (r->map->console_games) say_save_stays(r);
+            continue;
+        }
         /* An Xbox image's save folder is our own copy: the sync once xemu closes sees its changes. */
         if (strcmp(r->map->save_layout, "xbox") != 0 || dir_exists(b.base)) {
             state_lock();
-            watch_bundle_dir(b.dir);
+            if (strcmp(r->map->save_layout, "psimg") != 0) watch_bundle_dir(b.dir); /* that's our copy */
             watch_bundle_dir(b.dir2); /* a device save changes on its own too */
             state_unlock();
         }
@@ -3031,6 +3059,8 @@ static void say_unreadable(const local_rom *r) {
     plat_notify("%s: %s\nIts saves can't sync: %s", plat_product(), name, why);
 }
 
+#define GAME_OPEN "the game is open: close it, then try again"
+
 /* A newer save that can't go onto an emulator while it's open: said once a
  * game and emulator (again after 15 minutes), so nobody plays on the old one
  * without knowing. */
@@ -3053,6 +3083,19 @@ static void say_save_waits(const local_rom *r) {
     plat_notify("%s: %s\nIts newer save comes down once %s is closed", plat_product(), name, what);
 }
 
+/* A console's save that couldn't be read, or isn't as expected (pssave.c says
+ * why in the log): said once a run, for each game. */
+static void say_save_stays(const local_rom *r) {
+    static int told[64], ntold;
+    for (int i = 0; i < ntold; i++)
+        if (told[i] == r->rom_id) return;
+    if (ntold < 64) told[ntold++] = r->rom_id;
+    if (!notify_on()) return;
+    char name[256];
+    game_name(r, name, sizeof name);
+    plat_notify("%s: %s\nIts save only stays on this %s: the log says why", plat_product(), name, plat_here());
+}
+
 /* A save that waits for its game to run once in the emulator (Ryujinx): said
  * once a run, for each game. */
 static void say_start_once(const local_rom *r) {
@@ -3063,10 +3106,9 @@ static void say_start_once(const local_rom *r) {
     char name[256];
     game_name(r, name, sizeof name);
     if (r->map->console_games) {
-        /* The console makes a game's save data, and keeps count of it: RomM's
-         * only ever goes over one it made. */
-        LOGI("%s: RomM's save waits until the game has saved once on this console", name);
-        if (notify_on()) plat_notify("%s: save once in %s\nThen RomM's save comes down", plat_product(), name);
+        /* A save is made for an account, and only their other saves say which. */
+        LOGI("%s: RomM's save waits until this user of the %s has saved in any game", name, plat_here());
+        if (notify_on()) plat_notify("%s: save once in any game\nThen RomM's save for %s comes down", plat_product(), name);
         return;
     }
     LOGI("%s: RomM's save waits until %s has run it once", name, r->map->profile_name);
@@ -3198,7 +3240,7 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
     }
     if (rom_game_id(r, id, sizeof id) == 0 && console_game_open(r, id)) {
         say_save_waits(r); /* the console writes its save data while the game runs */
-        return -1;
+        return -4;
     }
     if (rom_game_id(r, id, sizeof id) != 0 || bundle_for_rom(r, id, &b) != 0) {
         LOGE("no game id for %s, cannot place its save", path_basename(r->path));
@@ -3242,11 +3284,10 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
         LOGE("download of save %d failed: %s", save_id, resp.error);
         goto out;
     }
-    if (r->map->console_games && !zip_has_save_image(zip)) {
-        /* Another kind of save under the same title id (an emulator's, files
-         * out in the open): the console can't read it, and it would take the
-         * place of one it can. */
-        LOGE("save %d isn't the console's own save data for %s: left on RomM", save_id, id);
+    if (r->map->console_games && !zip_has_console_save(zip)) {
+        /* Another kind of save under the same title id: an emulator's, or
+         * the images themselves, which only open for whoever made them. */
+        LOGE("save %d isn't one RommPS took out of the console's save data for %s: left on RomM", save_id, id);
         if (record) {
             state_lock();
             jset_str(state_entry_ensure("unplaced", unplaced), "save", version);
@@ -3286,8 +3327,18 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
     if (b.n > 0) { /* keep a copy of what's there now */
         char cur[PATH_MAX_LEN];
         snprintf(cur, sizeof cur, "%s/tmp/%s.zip", plat_data_dir(), id);
-        if (bundle_zip(&b, cur) == 0) backup_file(c, cur, r->rom_id);
+        const int kept = bundle_zip(&b, cur);
+        if (kept == 0 && !(r->map->console_games && last_backup_same(cur, r->rom_id))) backup_file(c, cur, r->rom_id);
         unlink(cur);
+        if (kept != 0 && r->map->console_games) {
+            LOGE("%s: the save there couldn't be backed up, so it stays", id);
+            goto out;
+        }
+    }
+    if (console_game_open(r, id)) { /* opened while its save came down */
+        say_save_waits(r);
+        rc = -4;
+        goto out;
     }
     int placed = !strcmp(r->map->save_layout, "gci") ? gc_place(r, &b, zip)
                : !strcmp(r->map->save_layout, "ps2") ? ps2_place(r, &b, zip)
@@ -3296,6 +3347,11 @@ static int do_download_bundle(const scan_ctx *c, int save_id, const local_rom *r
     const int replaced = placed ? 0 : bundle_replace(&b, zip, tmpdir);
     if (replaced == -1) {
         LOGE("save %d is not a usable zip", save_id);
+        goto out;
+    }
+    if (replaced == -4) { /* opened while its save was being made */
+        say_save_waits(r);
+        rc = -4;
         goto out;
     }
     if (replaced == -3) {
@@ -5125,6 +5181,10 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
                     res->noop++; /* it's the files here already */
                     continue;
                 }
+                if (rc == -4) {
+                    res->deferred++; /* its game was opened meanwhile */
+                    continue;
+                }
                 if (rc == -2) why = "RomM's save doesn't match this game here";
                 ok = rc == 0;
             } else {
@@ -5588,6 +5648,22 @@ void sync_add_play_session(time_t start, time_t end, const char *title_id) {
     pthread_mutex_unlock(&g_req_lock);
 }
 
+/* The record of a console save's images as they went up until 1.5.2, once its
+ * files go up instead (bundle_slot): the same save, not a second one. */
+static int went_up_as_images(const cJSON *e) {
+    char ours[PATH_MAX_LEN];
+    const int n = snprintf(ours, sizeof ours, "%s/ps-saves/", plat_data_dir());
+    const char *id = strrchr(e->string, '#');
+    const cJSON *o;
+    if (!id || !strncmp(e->string, ours, (size_t)n)) return 0;
+    cJSON_ArrayForEach(o, state_section("saves")) {
+        const char *oid = strrchr(o->string, '#');
+        if (oid && !strncmp(o->string, ours, (size_t)n) && !strcmp(oid, id) &&
+            (int)jget_num(o, "rom_id", 0) == (int)jget_num(e, "rom_id", 0)) return 1;
+    }
+    return 0;
+}
+
 cJSON *sync_status_json(void) {
     cJSON *j = cJSON_CreateObject();
     cJSON_AddBoolToObject(j, "running", g_running);
@@ -5610,7 +5686,8 @@ cJSON *sync_status_json(void) {
     cJSON_AddItemToObject(j, "conflicts", conf);
     cJSON_AddItemToObject(j, "unmatched", g_unmatched ? cJSON_Duplicate(g_unmatched, 1) : cJSON_CreateArray());
     cJSON_AddItemToObject(j, "strays", g_strays ? cJSON_Duplicate(g_strays, 1) : cJSON_CreateArray());
-    int tracked = cJSON_GetArraySize(state_section("saves"));
+    int tracked = 0;
+    cJSON_ArrayForEach(e, state_section("saves")) tracked += !went_up_as_images(e);
     state_unlock();
     cJSON_AddNumberToObject(j, "tracked_saves", tracked);
     return j;
@@ -5657,7 +5734,8 @@ int sync_resolve_conflict(const char *path, const char *keep, char *err, int en)
     } else if (f->is_bundle) {
         rc = do_download_bundle(&c, (int)jget_num(e, "save_id", 0), f->rom, f->slot, 0, jget_str(e, "server_hash", ""), 1);
         if (rc == 1) rc = 0; /* RomM's was these files already */
-        if (rc) snprintf(err, (size_t)en, rc <= -2 ? "that save doesn't match this game here" : "download failed");
+        if (rc == -4) snprintf(err, (size_t)en, "%s", GAME_OPEN);
+        else if (rc) snprintf(err, (size_t)en, rc <= -2 ? "that save doesn't match this game here" : "download failed");
     } else {
         rc = do_download(&c, (int)jget_num(e, "save_id", 0), path, f, f->rom, f->rom_id, f->slot, 0, jget_str(e, "server_hash", ""),
                          jget_str(e, "server_updated_at", ""), 0);
@@ -5983,7 +6061,8 @@ int sync_restore(const char *kind, int id, char *err, int en) {
     } else if (r->map->save_layout[0]) {
         const char *slot = jget_str(meta, "slot", c.slot);
         rc = do_download_bundle(&c, id, r, slot && slot[0] ? slot : c.slot, 0, "", 0);
-        if (rc) snprintf(err, (size_t)en, rc == -2 ? "that save doesn't match this game here" : "download failed");
+        if (rc == -4) snprintf(err, (size_t)en, "%s", GAME_OPEN);
+        else if (rc) snprintf(err, (size_t)en, rc == -2 ? "that save doesn't match this game here" : "download failed");
         str_copy(dest, sizeof dest, r->path);
     } else {
         const char *slot = jget_str(meta, "slot", c.slot);
@@ -6105,6 +6184,7 @@ cJSON *sync_tracked(int only_rom) {
     for (int k = 0; k < 2; k++)
         cJSON_ArrayForEach(e, state_section(kinds[k][0])) {
             if (only_rom && (int)jget_num(e, "rom_id", 0) != only_rom) continue;
+            if (k == 0 && went_up_as_images(e)) continue;
             tracked_file(games, roms, maps, nmaps, kinds[k][1], e, conflicts);
         }
     state_unlock();

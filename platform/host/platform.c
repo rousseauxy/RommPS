@@ -292,3 +292,102 @@ void plat_local_ip(char *buf, size_t n) {
     }
     freeifaddrs(ifs);
 }
+
+/* The console's own saves. An image here is a header like the console's and
+ * the name of a folder in <lists>/images holding what's in it ("files", a
+ * PS5's "header", a PS4's "key", which its .bin must match), so it can be
+ * moved around like a real one. Mounting copies the files in; closing copies
+ * them back. <lists>/opened gets a line each time one is opened, and
+ * <lists>/fail names the call to refuse: rights, mount, header, make. */
+const char *plat_save_lists(void) { return getenv("ROMM_SYNC_SAVE_LISTS"); }
+
+static char g_save_image[PATH_MAX_LEN];
+static int g_save_read_only, g_save_rights;
+
+static int save_fails(const char *call) {
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, plat_save_lists(), "fail");
+    char *txt = read_file(p, NULL);
+    const int yes = txt && !strncmp(txt, call, strlen(call));
+    free(txt);
+    return yes || (!g_save_rights && strcmp(call, "rights") != 0);
+}
+
+/* <lists>/images/<the image's folder>/<what> */
+static int save_part(const char *image, const char *what, char *out, size_t n) {
+    char id[64] = "";
+    FILE *f = fopen(image, "rb");
+    if (!f) return -1;
+    const int ok = fseek(f, 0x400, SEEK_SET) == 0 && fread(id, 1, sizeof id - 1, f) > 0 && name_is_plain(id);
+    fclose(f);
+    if (ok) snprintf(out, n, "%s/images/%s/%s", plat_save_lists(), id, what);
+    return ok ? 0 : -1;
+}
+
+static int shell(const char *fmt, const char *a, const char *b) {
+    char cmd[3 * PATH_MAX_LEN];
+    snprintf(cmd, sizeof cmd, fmt, a, b);
+    return system(cmd) == 0 ? 0 : -1;
+}
+
+int plat_save_rights(int take) {
+    if (take && save_fails("rights")) return -1;
+    g_save_rights = take;
+    return 0;
+}
+
+int plat_save_mount(const char *image, const char *key, const char *on, int read_only) {
+    char files[PATH_MAX_LEN], sealed[PATH_MAX_LEN], log[PATH_MAX_LEN];
+    if (save_fails("mount") || save_part(image, "files", files, sizeof files) != 0 || save_part(image, "key", sealed, sizeof sealed) != 0) return -1;
+    if (key ? shell("cmp -s '%s' '%s'", key, sealed) != 0 : file_exists(sealed)) return -1;
+    if (shell("cp -a '%s/.' '%s/'", files, on) != 0) return -1;
+    str_copy(g_save_image, sizeof g_save_image, image);
+    g_save_read_only = read_only;
+    path_join(log, sizeof log, plat_save_lists(), "opened");
+    return shell("echo '%s' >> '%s'", path_basename(image), log);
+}
+
+int plat_save_umount(const char *on) {
+    char files[PATH_MAX_LEN];
+    if (!g_save_image[0] || save_part(g_save_image, "files", files, sizeof files) != 0) return -1;
+    if (!g_save_read_only && (shell("rm -rf '%s'%s", files, "") != 0 || shell("cp -a '%s' '%s'", on, files) != 0)) return -1;
+    if (g_save_read_only && shell("diff -r '%s' '%s' >/dev/null", files, on) != 0) return -1; /* written to, read-only */
+    g_save_image[0] = 0;
+    return shell("find '%s' -mindepth 1 -delete%s", on, "");
+}
+
+int plat_save_header(const char *image, void *header, size_t n, int write) {
+    char p[PATH_MAX_LEN];
+    size_t had = 0;
+    if (save_fails("header") || g_save_image[0] || save_part(image, "header", p, sizeof p) != 0) return -1;
+    if (write) return file_exists(p) ? write_file_atomic(p, header, n) : -1;
+    char *h = read_file(p, &had);
+    const int ok = h && had == n;
+    if (ok) memcpy(header, h, n);
+    free(h);
+    return ok ? 0 : -1;
+}
+
+/* "opened <title id>" in <lists>/fail: that game is opened while a save is made. */
+int plat_save_make(const char *image, const char *key, uint32_t blocks, uint32_t system_blocks) {
+    static int made;
+    unsigned char head[0x440] = {key ? 1 : 2, 0, 0, 0, 0, 0, 0, 0, 0xDB, 0x2A, 0x33, 0x01}, blank[0x8000] = {0};
+    char p[PATH_MAX_LEN], sealed[97];
+    if (save_fails("opened")) {
+        char *txt;
+        path_join(p, sizeof p, plat_save_lists(), "fail");
+        if ((txt = read_file(p, NULL))) {
+            path_join(p, sizeof p, g_data, "alive");
+            write_file_atomic(p, txt, strlen(txt));
+        }
+        free(txt);
+    }
+    if (save_fails("make") || file_exists(image) || (key && file_exists(key))) return -1;
+    snprintf((char *)head + 0x400, 0x40, "made-%d-%d", (int)getpid(), made++);
+    if (write_file_atomic(image, head, sizeof head) != 0 || truncate(image, (off_t)blocks * (key ? 0x8000 : 0x10000)) != 0) return -1;
+    if (save_part(image, "files", p, sizeof p) != 0 || mkdir_p(p) != 0) return -1;
+    if (system_blocks && (save_part(image, "header", p, sizeof p) != 0 || write_file_atomic(p, blank, sizeof blank) != 0)) return -1;
+    if (!key) return 0;
+    snprintf(sealed, sizeof sealed, "pfsSKKey%-88s", (char *)head + 0x400);
+    return save_part(image, "key", p, sizeof p) == 0 && write_file_atomic(p, sealed, 96) == 0 ? write_file_atomic(key, sealed, 96) : -1;
+}

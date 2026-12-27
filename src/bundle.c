@@ -1,4 +1,5 @@
 #include "bundle.h"
+#include "pssave.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -21,7 +22,7 @@ int bundle_supported(const char *layout) {
                       !strcmp(layout, "3ds") || !strcmp(layout, "wiiu") || !strcmp(layout, "ps2") ||
             !strcmp(layout, "switch") || !strcmp(layout, "xbox") || !strcmp(layout, "x360") || !strcmp(layout, "psvita") ||
             !strcmp(layout, "ps4") || !strcmp(layout, "folder") || !strcmp(layout, "scummvm") ||
-            !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot"));
+            !strcmp(layout, "ryujinx") || !strcmp(layout, "nxslot") || !strcmp(layout, "psimg"));
 }
 
 /* psvita, ps4, folder: a game's saves are the one folder its id names. */
@@ -66,7 +67,8 @@ static void add_tree(bundle *b, const char *dir, const char *prefix, int depth) 
     if (!d) return;
     struct dirent *de;
     while ((de = readdir(d))) {
-        if (de->d_name[0] == '.') continue;
+        /* A console's save goes whole, whatever its files are called. */
+        if (de->d_name[0] == '.' && (strcmp(b->layout, "psimg") != 0 || !strcmp(de->d_name, ".") || !strcmp(de->d_name, ".."))) continue;
         char path[PATH_MAX_LEN], name[512];
         path_join(path, sizeof path, dir, de->d_name);
         if (prefix[0])
@@ -436,6 +438,13 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
             xbox_copy_out(b, base);
             add_tree(b, b->dir, "", 0);
         }
+    } else if (!strcmp(layout, "psimg")) {
+        const char *vars[] = {"game_id", id, NULL};
+        time_t saved = 0;
+        str_template(b->dir2, sizeof b->dir2, base, vars);
+        if (pssave_copy_dir(b->dir2, b->dir, sizeof b->dir) != 0 || pssave_take(b->dir2, b->dir, !strcmp(b->also, "as-is"), &saved) != 0) return -1;
+        add_tree(b, b->dir, id, 0);
+        b->mtime = saved; /* the save's, not our copy's */
     } else if (!strcmp(layout, "x360")) {
         /* <title id>/00000001 (saved games) and its headers under the player's
          * folder; the title's other content (DLC, updates) stays out. */
@@ -569,6 +578,7 @@ void bundle_free(bundle *b) {
 }
 
 int bundle_waits(const bundle *b) {
+    if (!strcmp(b->layout, "psimg")) return !pssave_known_user(b->dir2);
     return !b->dir[0] && (!strcmp(b->layout, "ryujinx") || !strcmp(b->layout, "nxslot") || (one_folder(b->layout) && game_in_base(b->base)));
 }
 
@@ -792,6 +802,12 @@ static int place_unpacked(bundle *b, const char *tmp) {
         wii_title_hex(b->game_id, hex);
         path_join(src, sizeof src, tmp, hex);
         return put_folder(dir_exists(src) ? src : tmp, b->dir);
+    }
+    if (!strcmp(b->layout, "psimg")) {
+        path_join(src, sizeof src, tmp, b->game_id);
+        if (!dir_exists(src)) return -2;
+        const int put = pssave_put(src, b->dir2);
+        return put == -1 ? -3 : put; /* it said why; -4: the game is open */
     }
     if (!strcmp(b->layout, "xbox")) {
         /* "<title id>/..." in any case, or the folder's contents; onto the

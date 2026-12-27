@@ -4,6 +4,7 @@
 #define ROMM_PLATFORM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cJSON.h"
 
@@ -222,6 +223,27 @@ int plat_is_mount(const char *path);
  * default, because the last one was the PS5's and the Deck got it.
  * places[i] holds PATH_MAX_LEN (1024). How many it wrote, at most max. */
 int plat_fs_places(char (*places)[1024], int max);
+
+/* ---- The console's own saves (pssave.h) ----
+ * Images only the console opens. NULL from plat_save_lists where there are
+ * none (anything but the PS5): the others aren't called then. */
+
+/* The folder the console keeps its lists of saves in (savedb.h). Host:
+ * ROMM_SYNC_SAVE_LISTS, which its stand-in for images uses too. */
+const char *plat_save_lists(void);
+/* Takes the rights the calls below need, or (0) gives them back. They're the
+ * whole process's, so only for as long as it takes. */
+int plat_save_rights(int take);
+/* Shows what's in an image in the empty folder on. key: a PS4 save's .bin,
+ * NULL for a PS5 save. 0; -1 refused; -2 it opened but not as asked, and
+ * won't close either. */
+int plat_save_mount(const char *image, const char *key, const char *on, int read_only);
+int plat_save_umount(const char *on);
+/* Reads or writes a PS5 image's header, while it isn't mounted. */
+int plat_save_header(const char *image, void *header, size_t n, int write);
+/* A new, empty image of so many blocks, system of them the system's (PS5
+ * only: none or half), and with key a PS4 save's, whose .bin is made too. */
+int plat_save_make(const char *image, const char *key, uint32_t blocks, uint32_t system);
 
 /* plat_info()->name. */
 const char *plat_name(void);

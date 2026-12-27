@@ -10,12 +10,13 @@
 #     stands in: <data>/installs), a folder's packages in order; one the
 #     console turns down stays, and Install hands it over again
 #   - the library says which games are packages, and which are installed
-#   - a game's save data goes up as it is, <title id>.zip in a slot of its
-#     own, the first console user's only
+#   - a game's save data goes up as the files in it, naming no user, a
+#     <title id>.zip in a slot of its own, the first console user's only
 #   - nothing moves either way while the game is open
-#   - RomM's newer save goes over the one the console has, never onto a game
-#     that has none yet, and never a save that isn't the console's own kind
-#   make host && tests/psgames_e2e.sh
+#   - RomM's newer save goes over the one the console has, or in its place
+#     when there's none, as whoever plays; never a save of another kind, and
+#     what's there stays as it was when something goes wrong
+#   make host && tests/psgames_e2e.sh   (the host build with SQLite)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"
@@ -27,17 +28,23 @@ fail() { echo "FAIL: $*"; echo "--- daemon log"; tail -60 "$T/daemon.log"; exit 
 post() { curl -sf -X POST "$API$1" -d "${2:-{\}}"; }
 count() { curl -sf "$API/api/status" | python3 -c "import json,sys; s=json.load(sys.stdin)['sync']; print(s['sync_count'] if not s['running'] else -1)"; }
 wait_sync() { for _ in $(seq 1 60); do [[ "$(count)" -ge "$1" ]] && return 0; sleep 0.5; done; fail "sync #$1 did not finish"; }
-syncnow() { local n; n=$(count); post /api/sync >/dev/null; wait_sync $((n + 1)); }
+# Twice: the first one counted may be a sync of its own that was under way (count says -1 then).
+syncnow() { local n i; for i in 1 2; do wait_sync 0; n=$(count); [[ "$n" == -1 ]] && n=$(wait_sync 0; count); post /api/sync >/dev/null; wait_sync $((n + 1)); done; }
 admin() { curl -sf -X POST "$MOCK/_admin/$1" -d "$2" >/dev/null; }
-units() { # RomM's saves of a game: name, emulator, slot and what's in each zip, oldest first
+units() { # RomM's saves of a game, oldest first: name, emulator, slot and what's in each zip, a param.sfo as whose it is
   curl -sf "$MOCK/_admin/dump" | python3 -c "
-import json,sys,io,zipfile,urllib.request
-out=[]
+import json,sys,io,zipfile,urllib.request,subprocess
+def text(n, b):
+    if not n.endswith(('.sfo', '.header')): return b.decode('latin-1')
+    open('$T/sfo', 'wb').write(b)
+    return subprocess.run([sys.executable, '$ROOT/tests/ps_saves.py', '$T', 'sfo-owner', '$T/sfo'], capture_output=True, text=True).stdout.strip()
 for s in sorted(json.load(sys.stdin)['saves'], key=lambda s: s['id']):
     if s['rom_id'] != $1: continue
     z=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('$MOCK/_admin/save_content?id=%d' % s['id']).read()))
-    out.append('%s %s %s %s' % (s['file_name'].split(' [')[0], s['emulator'], s['slot'], ','.join('%s=%s' % (n, z.read(n).decode()) for n in sorted(z.namelist()))))
-print('\n'.join(out))"; }
+    print(s['file_name'].split(' [')[0], s['emulator'], s['slot'], ','.join('%s=%s' % (n, text(n, z.read(n))) for n in sorted(z.namelist()) if not n.endswith('.json')))"; }
+saves() { python3 "$ROOT/tests/ps_saves.py" "$T" "$@"; }
+opened() { wc -l < "$T/lists/opened" 2>/dev/null || echo 0; }
+last_sync() { grep 'sync done' "$T/daemon.log" | tail -1; }
 zip_b64() { python3 - "$@" <<'PY'
 import base64, io, sys, zipfile
 b = io.BytesIO()
@@ -51,10 +58,10 @@ PY
 theirs() { admin save "{\"rom_id\":$1,\"slot\":\"autosave-ps5-console\",\"file_name\":\"$2.zip\",\"emulator\":\"ps5-console\",\"content_b64\":\"$3\"}"; }
 getjob() { for _ in $(seq 1 80); do [[ -e "$1" ]] && return 0; sleep 0.25; done; fail "$1 never came down: $(find "$T/games" "$T/games/PS4" 2>/dev/null)"; }
 
-ME="$T/home/10000000"; OTHER="$T/home/1000000a"
+U=10000000 V=1000000a
 printf '# mine\n/mnt/usb0/Some Game\n' > "$T/manual.lst.mine"
 mkdir -p "$T/shadowmount" && cp "$T/manual.lst.mine" "$T/shadowmount/manual.lst"
-mkdir -p "$T/data" "$T/homebrew" "$T/mnt" "$ME/savedata" "$ME/savedata_prospero" "$OTHER/savedata"
+mkdir -p "$T/data" "$T/homebrew" "$T/mnt" "$T/lists" "$T/home/$U" "$T/home/$V"
 # The PS5 catalog's entry, its folders moved under $T; {console_users} is the platform's to fill in.
 python3 - "$ROOT/platform/ps5/emulators.json" "$T" "$WEB_PORT" <<'PY'
 import json, sys
@@ -70,9 +77,13 @@ json.dump({"web_port": int(port), "sync_interval_min": 0, "exit_delay_sec": 1, "
 PY
 python3 "$ROOT/tests/mock_romm.py" $MOCK_PORT 2>"$T/mock.log" &
 for _ in $(seq 1 40); do curl -sf "$MOCK/api/heartbeat" >/dev/null && break; sleep 0.25; done
-ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/apps" ROMM_SYNC_FS_ROOTS="$T" \
-  ROMM_SYNC_CATALOG="$T/catalog.json" "$ROOT/build/host/romm-sync" >"$T/daemon.log" 2>&1 &
-for _ in $(seq 1 40); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.25; done
+start() {
+  ROMM_SYNC_DATA="$T/data" ROMM_SYNC_HOMEBREW="$T/homebrew" ROMM_SYNC_APP_DIRS="$T/apps" ROMM_SYNC_FS_ROOTS="$T" \
+    ROMM_SYNC_SAVE_LISTS="$T/lists" ROMM_SYNC_CATALOG="$T/catalog.json" "$ROOT/build/host/romm-sync" >>"$T/daemon.log" 2>&1 &
+  DAEMON=$!
+  for _ in $(seq 1 40); do curl -sf "$API/api/status" >/dev/null && break; sleep 0.25; done
+}
+start
 sleep 2   # let the (unpaired, skipped) startup sync pass
 
 echo "1. found where the console keeps its users (never by a placeholder nobody filled); each kind of game lands where it belongs"
@@ -101,56 +112,178 @@ for _ in $(seq 1 40); do [[ "$(wc -l < "$T/shadowmount/manual.lst")" == 4 ]] && 
 [[ "$(sort "$T/shadowmount/manual.lst")" == "$(printf '%s\n' '# mine' '/mnt/usb0/Some Game' "$T/games/PS5/Astro" "$T/games/PS5/Plain Game.ffpkg" | sort)" ]] \
   || fail "the game folder and the disk image, and no package, must join ShadowMountPlus's list beside the user's lines: $(cat "$T/shadowmount/manual.lst")"
 
-echo "2. save data goes up as it is, a zip per title in a slot of its own; the other console user's stays"
-mkdir -p "$ME/savedata/CUSA00900" "$ME/savedata_prospero/PPSA01325" "$OTHER/savedata/CUSA00900"
-printf 'image-1' > "$ME/savedata/CUSA00900/sdimg_SAVEDATA00"; printf 'key-1' > "$ME/savedata/CUSA00900/SAVEDATA00.bin"
-printf 'astro-1' > "$ME/savedata_prospero/PPSA01325/sdimg_sce_sdmemory"
-printf 'not-mine' > "$OTHER/savedata/CUSA00900/sdimg_SAVEDATA00"
+echo "2. save data goes up as the files in it, naming nobody, in a slot of its own; the other console user's stays"
+saves put $U CUSA00900 SAVEDATA00 ps4 data=one deep/er/.hidden=two
+saves put $U PPSA01325 sce_sdmemory ps5h astro=one
+saves put $V CUSA00900 SAVEDATA00 ps4 data=not-mine
+mine=$(saves show $U CUSA00900) theirs_was=$(saves show $V CUSA00900)
 syncnow
-[[ "$(units 730)" == "CUSA00900 ps5-console autosave-ps5-console CUSA00900/SAVEDATA00.bin=key-1,CUSA00900/sdimg_SAVEDATA00=image-1" ]] \
-  || fail "a PS4 game's save data must go up whole under its title id: $(units 730)"
-[[ "$(units 740)" == "PPSA01325 ps5-console autosave-ps5-console PPSA01325/sdimg_sce_sdmemory=astro-1" ]] \
-  || fail "a PS5 game's save data must go up under the title id its param.json has: $(units 740)"
+[[ "$(units 730)" == "CUSA00900 ps5-console autosave-ps5-console-files CUSA00900/SAVEDATA00/data=one,CUSA00900/SAVEDATA00/deep/er/.hidden=two,CUSA00900/SAVEDATA00/sce_sys/icon0.png=picture of SAVEDATA00,CUSA00900/SAVEDATA00/sce_sys/param.sfo=nobody" ]] \
+  || fail "a PS4 game's save must go up as its files, naming nobody: $(units 730)"
+[[ "$(units 740)" == "PPSA01325 ps5-console autosave-ps5-console-files PPSA01325/_rommps/sce_sdmemory.header=nobody,PPSA01325/sce_sdmemory/astro=one,PPSA01325/sce_sdmemory/sce_sys/icon0.png=picture of sce_sdmemory,PPSA01325/sce_sdmemory/sce_sys/param.sfo=none" ]] \
+  || fail "a PS5 game's save must bring the header its param.sfo is in, naming nobody: $(units 740)"
+[[ "$(saves show $U CUSA00900)" == "$mine" ]] || fail "uploading a save changed it: $(saves show $U CUSA00900)"
+was=$(opened)
 syncnow
-[[ "$(units 730 | wc -l)" == 1 ]] || fail "unchanged save data went up again: $(units 730)"
+[[ "$(units 730 | wc -l)" == 1 && "$(opened)" == "$was" ]] || fail "a save that didn't change was opened or sent again: $(units 730) ($was, now $(opened))"
+sleep 1.1; saves put $U CUSA00900 SAVEDATA00 ps4 data=one
+syncnow
+[[ "$(units 730 | wc -l)" == 1 ]] || fail "a save written again with the same in it went up again: $(units 730)"
 
 echo "3. nothing goes up while the game is open; it does once it's closed"
 echo CUSA00900 > "$T/data/alive"
-sleep 1.1; printf 'image-2' > "$ME/savedata/CUSA00900/sdimg_SAVEDATA00"
+sleep 1.1; saves put $U CUSA00900 SAVEDATA00 ps4 data=two
+was=$(opened)
 syncnow
-[[ "$(units 730 | wc -l)" == 1 ]] || fail "save data went up while its game was open: $(units 730)"
+[[ "$(units 730 | wc -l)" == 1 && "$(opened)" == "$was" ]] || fail "a save was opened or went up while its game was open: $(units 730)"
 rm "$T/data/alive"
 syncnow
-[[ "$(units 730 | tail -1)" == *"sdimg_SAVEDATA00=image-2" ]] || fail "save data didn't go up once the game closed: $(units 730)"
+[[ "$(units 730 | tail -1)" == *"/data=two,"* ]] || fail "save data didn't go up once the game closed: $(units 730)"
 
-echo "4. RomM's newer save goes over the console's, once the game is closed"
+content() { curl -sf "$MOCK/_admin/dump" | python3 -c "
+import json,sys,base64,io,zipfile,urllib.request
+s=max((s for s in json.load(sys.stdin)['saves'] if s['rom_id'] == $1 and s['slot'].endswith('-files')), key=lambda s: s['id'])
+a=zipfile.ZipFile(io.BytesIO(urllib.request.urlopen('$MOCK/_admin/save_content?id=%d' % s['id']).read())); b=io.BytesIO()
+with zipfile.ZipFile(b,'w') as z:
+    for n in a.namelist(): z.writestr(n, '$3' if n.endswith('/$2') else a.read(n))
+print(base64.b64encode(b.getvalue()).decode())"; }
+newer() { admin save "{\"rom_id\":$1,\"slot\":\"autosave-ps5-console-files\",\"file_name\":\"$2.zip\",\"emulator\":\"ps5-console\",\"content_b64\":\"$(content "$1" "$3" "$4")\"}"; }
+echo "4. RomM's newer save goes over the console's once the game is closed, as this user's"
 sleep 1.1
-theirs 730 CUSA00900 "$(zip_b64 CUSA00900/sdimg_SAVEDATA00=image-3 CUSA00900/SAVEDATA00.bin=key-3)"
+newer 730 CUSA00900 data three
 echo CUSA00900 > "$T/data/alive"
 syncnow
-[[ "$(cat "$ME/savedata/CUSA00900/sdimg_SAVEDATA00")" == image-2 ]] || fail "RomM's save came down onto a game that was open"
+[[ "$(saves show $U CUSA00900)" == *"data=two,"* ]] || fail "RomM's save came down onto a game that was open"
 grep -q "its save comes down once the game is closed" "$T/daemon.log" || fail "no word that RomM's save waits for the game to close"
-[[ "$(grep 'sync done' "$T/daemon.log" | tail -1)" == *" 0 failed"* ]] || fail "a save waiting for its game to close counted as a failure"
+[[ "$(last_sync)" == *" 0 failed"* ]] || fail "a save waiting for its game to close counted as a failure"
 rm "$T/data/alive"
 syncnow
-[[ "$(cat "$ME/savedata/CUSA00900/sdimg_SAVEDATA00")/$(cat "$ME/savedata/CUSA00900/SAVEDATA00.bin")" == image-3/key-3 ]] \
-  || fail "RomM's newer save must replace the console's: $(find "$ME/savedata" -type f)"
-[[ "$(cat "$OTHER/savedata/CUSA00900/sdimg_SAVEDATA00")" == not-mine ]] || fail "the other console user's save was touched"
+[[ "$(saves show $U CUSA00900)" == "SAVEDATA00 data=three,deep/er/.hidden=two,empty/ of $U key ok | Slot of SAVEDATA00/16/0/3/512 own | 600" ]] \
+  || fail "RomM's newer save must be made this user's own: $(saves show $U CUSA00900)"
+[[ "$(cat "$T/home/$U/savedata_meta/user/CUSA00900/SAVEDATA00_icon0.png")" == "picture of SAVEDATA00" ]] || fail "no picture beside the save"
+[[ "$(saves show $V CUSA00900)" == "$theirs_was" ]] || fail "the other console user's save was touched"
+n=$(units 730 | wc -l)
+syncnow
+[[ "$(units 730 | wc -l)" == "$n" ]] || fail "the save that just came down went up again: $(units 730)"
+python3 -c "import sys,zipfile; assert zipfile.ZipFile(sys.argv[1]).read('CUSA00900/SAVEDATA00/data') == b'two'" "$(ls "$T/data/backups/730/"* | tail -1)" \
+  || fail "what was there wasn't backed up: $(find "$T/data/backups")"
 
-echo "5. a save that isn't the console's own kind (an emulator's, under the same title id) never takes its place"
+echo "5. what's there stays as it was when anything goes wrong on the way"
 sleep 1.1
-theirs 730 CUSA00900 "$(zip_b64 CUSA00900/SAVEDATA00/data.bin=shadps4 CUSA00900/SAVEDATA00/sce_sys/param.sfo=sfo)"
+newer 730 CUSA00900 data four
+before=$(saves show $U CUSA00900)
+for call in rights mount make; do
+  echo $call > "$T/lists/fail"; syncnow
+  [[ "$(saves show $U CUSA00900)" == "$before" ]] || fail "a save changed though the console refused to $call: $(saves show $U CUSA00900)"
+done
+rm "$T/lists/fail"
+there="$T/home/$U/savedata/CUSA00900"; at=$(stat -c %i "$there"/*)
+# The game opened while its save was being made: not onto a game that has it open.
+echo "opened CUSA00900" > "$T/lists/fail"; waits=$(grep -c "its save comes down once the game is closed" "$T/daemon.log")
 syncnow
-[[ "$(cat "$ME/savedata/CUSA00900/sdimg_SAVEDATA00")" == image-3 && ! -e "$ME/savedata/CUSA00900/SAVEDATA00" ]] \
-  || fail "an emulator's save replaced the console's: $(find "$ME/savedata" -type f)"
-grep -q "isn't the console's own save data for CUSA00900" "$T/daemon.log" || fail "no word on the save that was left on RomM"
+[[ -e "$T/data/alive" ]] || fail "no save was made, so this tests nothing"
+[[ "$(saves show $U CUSA00900)" == "$before" && "$(stat -c %i "$there"/*)" == "$at" ]] || fail "the save changed under a game opened meanwhile"
+[[ "$(grep -c "its save comes down once the game is closed" "$T/daemon.log")" == $((waits + 1)) && "$(last_sync)" == *" 0 failed"* ]] || fail "the save must wait for the game to close"
+rm "$T/lists/fail"
+newest=$(units 730 | wc -l); id=$(curl -s "$API/api/history?rom_id=730" | python3 -c "import json,sys; print(json.load(sys.stdin)['saves'][0]['id'])")
+curl -s -X POST "$API/api/restore" -d "{\"kind\":\"save\",\"id\":$id}" | grep -q "the game is open" || fail "restoring with the game open must say why not"
+[[ "$(saves show $U CUSA00900)" == "$before" && "$(units 730 | wc -l)" == "$newest" ]] || fail "restored under an open game"
+rm "$T/data/alive"
+rm -f "$T/locked"; (exec python3 "$ROOT/tests/ps_saves.py" "$T" lock $U CUSA00900) & LOCK=$!
+for _ in $(seq 1 40); do [[ -e "$T/locked" ]] && break; sleep 0.1; done
+syncnow; kill $LOCK
+grep -q "list of saves can't be changed now" "$T/daemon.log" || fail "the console held its list, and that wasn't noticed"
+[[ "$(saves show $U CUSA00900)" == "$before" && "$(stat -c %i "$there"/*)" == "$at" ]] || fail "files were moved while the console held its list"
+saves refuse $U CUSA00900 on # the image and its key are in place by then
+syncnow; saves refuse $U CUSA00900 off
+[[ "$(saves show $U CUSA00900)" == "$before" ]] || fail "half a save was left in place: $(saves show $U CUSA00900) / $(ls "$there")"
+grep -q "the console's save is as it was before RomM's" "$T/daemon.log" || fail "it didn't get as far as putting it back"
+# The power cut with only the image in place: put back before anything else, not while the game is open.
+mv "$there/sdimg_SAVEDATA00" "$there/sdimg_SAVEDATA00.old"; echo another > "$there/sdimg_SAVEDATA00"
+printf '= %s\n= %s\n' "$there/sdimg_SAVEDATA00" "$there/SAVEDATA00.bin" > "$T/data/ps-saves/$U/CUSA00900.unfinished"
+echo CUSA00900 > "$T/data/alive"; syncnow; rm "$T/data/alive"
+[[ "$(cat "$there/sdimg_SAVEDATA00")" == another ]] || fail "files were moved while the game was open"
+echo make > "$T/lists/fail"; syncnow; rm "$T/lists/fail"
+[[ "$(saves show $U CUSA00900)" == "$before" && ! -e "$T/data/ps-saves/$U/CUSA00900.unfinished" ]] || fail "cut short, and not put back: $(saves show $U CUSA00900) / $(ls "$there")"
+syncnow
+[[ "$(saves show $U CUSA00900)" == *"data=four,"*" own | 600" ]] || fail "it must come down once nothing's wrong: $(saves show $U CUSA00900)"
+[[ -z "$(ls "$T/data/ps-saves/mnt")$(find "$T/data/ps-saves" -name 'new-*')" ]] || fail "something was left behind: $(find "$T/data/ps-saves")"
 
-echo "6. a disk image's title id comes from where it's mounted; RomM's save waits for the console to make the game's own"
-mkdir -p "$T/mnt/Plain Game_9f8e21/sce_sys"; echo '{"titleId":"PPSA07777"}' > "$T/mnt/Plain Game_9f8e21/sce_sys/param.json"
-theirs 741 PPSA07777 "$(zip_b64 PPSA07777/sdimg_sce_sdmemory=from-romm)"
+same=$(cd "$T/data/backups/730" && for f in *; do python3 -c "import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read('CUSA00900/SAVEDATA00/data'))" "$f"; done | uniq -d)
+[[ -z "$same" ]] || fail "the same save was backed up again each time RomM's couldn't be put in place"
+
+echo "6. other kinds of save are left on RomM: an emulator's, and the images that went up before"
+sleep 1.1
+before=$(saves show $U CUSA00900)
+admin save "{\"rom_id\":730,\"slot\":\"autosave-ps5-console-files\",\"file_name\":\"CUSA00900.zip\",\"emulator\":\"ps5-console\",\"content_b64\":\"$(zip_b64 CUSA00900/SAVEDATA00/data=shadps4 CUSA00900/SAVEDATA00/sce_sys/param.sfo=sfo)\"}"
+theirs 730 CUSA00900 "$(zip_b64 CUSA00900/sdimg_SAVEDATA00=image CUSA00900/SAVEDATA00.bin=key)"
+n=$(units 730 | wc -l)
 syncnow
-[[ ! -e "$ME/savedata_prospero/PPSA07777" ]] || fail "save data was made for a game the console never saved: $(find "$ME/savedata_prospero")"
-grep -q "RomM's save waits until the game has saved once on this console" "$T/daemon.log" || fail "no word that RomM's save waits"
+[[ "$(saves show $U CUSA00900)" == "$before" ]] || fail "a save of another kind took the console's place: $(saves show $U CUSA00900)"
+grep -q "isn't one RommPS took out of the console's save data for CUSA00900" "$T/daemon.log" || fail "no word on the save that was left on RomM"
+units 730 | grep -q "autosave-ps5-console CUSA00900/SAVEDATA00.bin=key,CUSA00900/sdimg_SAVEDATA00=image" || fail "the image that went up before must stay on RomM: $(units 730)"
+
+echo "6a. an image that went up before 1.5.2 is no second save here"
+kill $DAEMON; wait $DAEMON 2>/dev/null || true
+python3 - "$T/data/state.json" "$T/home/$U/savedata" <<'PY'
+import json, sys
+path, there = sys.argv[1:3]
+s = json.load(open(path))
+old = {"rom_id": 730, "slot": "autosave-ps5-console", "hash": "0" * 32, "server_hash": "0" * 32, "mtime": 1, "size": 1, "save_id": 1, "synced_at": 1}
+s["saves"][there + "/CUSA00900#CUSA00900"] = old
+s["saves"][there + "/CUSA00901#CUSA00901"] = dict(old, rom_id=799) # nothing newer of this one
+json.dump(s, open(path, "w"))
+PY
+start; wait_sync 1
+tracked() { curl -sf "$API/api/tracked?rom_id=$1" | python3 -c "import json,sys; print(sum(len(g['files']) for p in json.load(sys.stdin)['platforms'] for g in p['games']))"; }
+grep -q 'savedata/CUSA00900#CUSA00900' "$T/data/state.json" || fail "the old record is gone, so this shows nothing"
+[[ "$(tracked 730) $(tracked 799)" == "1 1" ]] || fail "one save must be listed once: $(tracked 730) $(tracked 799)"
+
+echo "6b. a game without a save gets RomM's; one with the account in the game's own files stays on the console"
+saves put $U PPSA01325 second ps5 more=two
+syncnow
+[[ "$(units 740 | tail -1)" == *"/second/more=two,"* ]] || fail "a second save must go along: $(units 740)"
+both=$(saves show $U PPSA01325)
+saves drop $U PPSA01325
+syncnow
+[[ "$(saves show $U PPSA01325)" == "$both" && "$both" == *"of $U v7 "*"16/8/3/1024 own"* ]] || fail "both saves must be made again: $(saves show $U PPSA01325), not $both"
+sleep 1.1; saves put $U PPSA01325 second ps5 more=@account
+n=$(units 740 | wc -l)
+syncnow
+[[ "$(units 740 | wc -l)" == "$n" ]] || fail "a save with the account number in it went up: $(units 740)"
+grep -q "second has the account number in the game's own files too" "$T/daemon.log" || fail "no word on why it stays"
+grep -q "Its save only stays on this console" "$T/daemon.log" || fail "the user wasn't told that it stays"
+was=$(opened)
+syncnow
+[[ "$(opened)" == "$was" ]] || fail "a save that was turned down was opened again without a change"
+
+echo "6c. a disk image's title id comes from where it's mounted; another user gets RomM's saves as their own, once they've saved in any game"
+mkdir -p "$T/mnt/Plain Game_9f8e21/sce_sys"; echo '{"titleId":"PPSA07777"}' > "$T/mnt/Plain Game_9f8e21/sce_sys/param.json"
+saves put $U PPSA07777 slot ps5 plain=one
+syncnow
+[[ "$(units 741)" == "PPSA07777 "*"/slot/plain=one,"* ]] || fail "the mounted image's title id must name its save: $(units 741)"
+sleep 1.1; saves put $U CUSA00900 SAVEDATA00 ps4 data=five
+syncnow
+[[ "$(units 730 | tail -1)" == *"-files "*"/data=five,"* ]] || fail "saved again here, it goes up over the one of another kind: $(units 730)"
+user() { kill $DAEMON; wait $DAEMON 2>/dev/null || true; python3 - "$T/data/config.json" "$1" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); c["profiles"][0]["ps_user"] = sys.argv[2]; json.dump(c, open(sys.argv[1], "w"))
+PY
+  start; sleep 1; syncnow; }
+mkdir -p "$T/home/1000000b"
+user 1000000b
+[[ -z "$(find "$T/home/1000000b" -name 'sdimg_*')" ]] || fail "a save was made for a user whose account isn't known: $(find "$T/home/1000000b")"
+grep -q "RomM's save waits until this user of the console has saved in any game" "$T/daemon.log" || fail "no word that RomM's save waits"
+saves user 1000000b
+syncnow
+[[ "$(saves show 1000000b PPSA07777)" == "slot empty/,plain=one of 1000000b key ok | Slot of slot/8/0/3/512 own | 600" ]] && fail "(unreachable: a PS5 list this user doesn't have)"
+[[ -z "$(find "$T/home/1000000b/savedata_prospero" -name 'sdimg_*' 2>/dev/null)" ]] || fail "a save the console has no list for must not stay behind"
+saves put 1000000b PPSA00001 x ps5 x=x
+syncnow
+[[ "$(saves show 1000000b PPSA07777)" == "slot empty/,plain=one of 1000000b key ok | Slot of slot/8/0/3/512 own | 600" ]] \
+  || fail "another user must get RomM's save as their own: $(saves show 1000000b PPSA07777)"
+[[ "$(saves show 1000000b CUSA00900)" == *"data=five,"*" of 1000000b key ok "*" own | 600" ]] || fail "a PS4 save too: $(saves show 1000000b CUSA00900)"
+user $U
 
 echo "7. the library says which games are packages, and whether the console has them installed"
 item() { curl -sf "$API/api/roms?platform_id=$1&limit=${3:-60}" | python3 -c "
@@ -207,10 +340,10 @@ touch -d '1 hour ago' "$T/apps/CUSA00900/app.pkg"
 [[ -f "$PKG" && ! -s "$PKG" ]] || fail "the installed package wasn't emptied: $(ls -la "$T/games/PS4")"
 r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":730}')
 [[ "$r" == *"installed already"* ]] || fail "what's left of an installed package isn't installed again: $r"
-echo progress-later > "$ME/savedata/CUSA00900/sdimg_SAVE0001"
+sleep 1.1; saves put $U CUSA00900 SAVE0001 ps4 data=progress-later
 syncnow
 [[ -f "$PKG" ]] || fail "a sync must leave an installed game's record alone"
-grep -q "uploaded $ME/savedata/CUSA00900" "$T/daemon.log" || fail "an installed game's save must still go up"
+units 730 | tail -1 | grep -q progress-later || fail "an installed game's save must still go up"
 
 echo "12. a game uninstalled from the console's own menus comes off the library's installed games"
 PKG2="$T/games/PS4/Second [CUSA00901].pkg"
@@ -227,7 +360,7 @@ post /api/delete '{"rom_id":730}' >/dev/null || fail "an installed game must del
 [[ "$(cat "$T/data/uninstalls")" == "CUSA00900" ]] || fail "the console wasn't asked to uninstall it: $(cat "$T/data/uninstalls" 2>&1)"
 [[ ! -e "$PKG" && ! -e "$T/apps/CUSA00900" ]] || fail "the uninstalled game left something behind"
 [[ "$(item 73 730 63)" == "False True None" ]] || fail "an uninstalled game must read as not here: $(item 73 730 63)"
-[[ -f "$ME/savedata/CUSA00900/sdimg_SAVE0001" ]] || fail "uninstalling must leave the save"
+[[ -f "$T/home/$U/savedata/CUSA00900/sdimg_SAVE0001" ]] || fail "uninstalling must leave the save"
 
 echo "14. a game the console already has installed is one of the library's installed games"
 admin rom '{"id":733,"platform_id":73,"name":"Fourth","fs_name":"Fourth [CUSA00903].pkg"}'

@@ -272,9 +272,8 @@ typedef struct {
     char wiiu_account[16];
     /* The console's own games ("console_games": PS4 and PS5 games on a PS5):
      * each is an app, its title id the game id, and its save data the
-     * console's, images only it can read. They sync as they are, only while
-     * the game is closed, and RomM's only goes over one the console already
-     * has. ps_user is the console user whose saves sync ({ps_user} in
+     * console's, images only it can read. What's in them syncs, naming
+     * nobody (bundle.h's psimg), only while the game is closed. ps_user is the console user whose saves sync ({ps_user} in
      * bundle_dirs): the profile's "ps_user", else the first one made, of the
      * folders in "ps_users". image_mounts is where disk images show up
      * mounted (gameid_ps_image). */

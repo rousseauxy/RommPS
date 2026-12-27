@@ -35,7 +35,7 @@ SIGIL_SRCS := $(addprefix $(SIGIL)/src/,sync.c sync_state.c sync_kinds.c sync_ki
         zip_entries.c md5.c sha1.c io_file.c n64_save.c clock_gb.c rzip.c sfo_parser.c psp_sfo.c) \
         $(SIGIL)/third_party/tiny-AES-c/aes.c
 SRCS := src/main.c src/util.c src/version.c src/http.c src/clientcert.c src/romm.c src/config.c src/state.c src/saveswap.c src/savelist.c src/users.c \
-        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/launch.c src/favorites.c src/firmware.c src/pair.c src/web.c src/update.c src/appswap.c src/notes.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c \
+        src/profiles.c src/sync.c src/watch.c src/detect.c src/ra2.c src/playlist.c src/autostart.c src/memcard.c src/zip.c src/bundle.c src/gcmem.c src/statefmt.c src/events.c src/gameid.c src/covers.c src/esde.c src/library.c src/launch.c src/favorites.c src/firmware.c src/pair.c src/web.c src/update.c src/appswap.c src/notes.c src/presets.c src/cfgvars.c src/cfgwrite.c src/jsonlean.c src/ps2card.c src/xboxhdd.c src/n64.c src/duckcard.c src/switchid.c src/saveowner.c src/savedb.c src/pssave.c \
         third_party/cJSON.c third_party/md5.c third_party/monocypher.c third_party/monocypher-ed25519.c \
         $(CHDR_SRCS) $(SIGIL_SRCS)
 HDRS := $(wildcard src/*.h) third_party/cJSON.h third_party/md5.h third_party/monocypher.h third_party/monocypher-ed25519.h \
@@ -104,10 +104,14 @@ host: $(HOST_BIN)
 # consoles always have it.
 HOST_SSL := $(shell pkg-config --exists openssl 2>/dev/null && echo -DROMM_OPENSSL `pkg-config --cflags --libs openssl`)
 
+# SQLite, for the console's list of saves (src/savedb.c): the PS5's build always
+# has it, and tests/psgames_e2e.sh needs it here.
+HOST_SQLITE := $(shell pkg-config --exists sqlite3 2>/dev/null && echo -DROMM_SQLITE `pkg-config --cflags --libs sqlite3`)
+
 # Host builds also trust the test key in tests/, so the e2e test can sign updates.
 $(HOST_BIN): $(SRCS) platform/host/platform.c $(HDRS) $(GEN_HEADERS)
 	@mkdir -p $(dir $@)
-	$(HOST_CC) $(COMMON_CFLAGS) -DROMM_UPDATE_TEST_KEY -o $@ $(SRCS) platform/host/platform.c -lcurl $(HOST_SSL) -lz -lpthread
+	$(HOST_CC) $(COMMON_CFLAGS) -DROMM_UPDATE_TEST_KEY -o $@ $(SRCS) platform/host/platform.c -lcurl $(HOST_SSL) $(HOST_SQLITE) -lz -lpthread
 
 # Unit tests for the parts with file formats of their own, and the version rules.
 unit: build/host/gcmem_test build/host/jsonlean_cli build/host/ps2card_test build/host/gameid_cli build/host/cfgvars_test \
@@ -187,6 +191,13 @@ unit: build/host/savelist_test
 build/host/savelist_test: tests/savelist_test.c src/savelist.c src/savelist.h src/saveswap.c src/saveswap.h src/profiles.h src/state.c src/util.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(filter-out -O2,$(COMMON_CFLAGS)) -g -fsanitize=address,undefined -o $@ $(filter %.c,$^) third_party/cJSON.c third_party/md5.c -lpthread
+	$@
+
+# Whose a console save is: changed whole, or left alone.
+unit: build/host/saveowner_test
+build/host/saveowner_test: tests/saveowner_test.c src/saveowner.c src/saveowner.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=gnu11 -g -Wall -Wextra -fsanitize=address,undefined -Isrc -o $@ $(filter %.c,$^)
 	$@
 
 # gopher64's N64 save names, on made-up ROMs: header names, byte orders, zips.

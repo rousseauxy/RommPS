@@ -1863,6 +1863,8 @@ int profiles_expand(const cJSON *profiles, profile_map **out) {
             m->console_games = jbool(p, e, "console_games", 0);
             str_template(m->image_mounts, sizeof m->image_mounts, jstr(p, e, "image_mounts", ""), vars);
             str_template(m->manual_list, sizeof m->manual_list, jstr(p, e, "manual_list", ""), vars);
+            /* Its saves are the console's images, not an emulator's folders (bundle.h). */
+            if (m->console_games && !strcmp(m->save_layout, "ps4")) str_copy(m->save_layout, sizeof m->save_layout, "psimg");
             if (m->console_games) ps_user_for(m, p, e, vars);
             if (m->sync_off) str_copy(m->sync_note, sizeof m->sync_note, "Save sync is off for this platform.");
             cnt++;

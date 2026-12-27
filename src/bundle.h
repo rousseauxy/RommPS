@@ -35,6 +35,12 @@
  *         the one folder its param.sfo names (gameid_vita), argosy-sigil's
  *         vita3k unit
  *   ps4   savedata/<title id>/ (shadPS4), its save folders as "<title id>/<folder>/..."
+ *   psimg  the console's own savedata/<title id>/ on a PS5: images only it
+ *         opens, so its files are a copy kept in the data folder, taken out
+ *         of them and naming no user (pssave.h), as "<title id>/<save>/..."
+ *         and "<title id>/_rommps/...". dir is that copy, dir2 the console's
+ *         folder, there or not. also: "as-is" while the game is open, for the
+ *         copy as it was made last
  *   folder  <id>/ (MAME's nvram/<set>/), as "<id>/...": the game's one folder
  *         psvita, ps4 and folder take a base with {game_id} in it too: then
  *         the base, filled in, is the game's folder itself, wherever the id
@@ -101,7 +107,8 @@ int bundle_open(bundle *b, const char *layout, const char *game_id, const char *
                 int nbases);
 void bundle_free(bundle *b);
 /* 1 when the game's save folder is the emulator's to make and it hasn't yet
- * (ryujinx, or a base with {game_id}): RomM's save waits for the game's first run. */
+ * (ryujinx, or a base with {game_id}): RomM's save waits for the game's first run.
+ * psimg: when no save of the console's user says which account is theirs. */
 int bundle_waits(const bundle *b);
 
 /* RomM's hash for the zip this bundle would produce. */

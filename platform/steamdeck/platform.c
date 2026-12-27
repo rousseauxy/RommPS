@@ -953,3 +953,17 @@ void plat_local_ip(char *buf, size_t n) {
     }
     freeifaddrs(ifs);
 }
+
+/* The console's own saves: the PS5's only. */
+const char *plat_save_lists(void) { return NULL; }
+int plat_save_rights(int take) { return (void)take, -1; }
+int plat_save_mount(const char *image, const char *key, const char *on, int read_only) {
+    return (void)image, (void)key, (void)on, (void)read_only, -1;
+}
+int plat_save_umount(const char *on) { return (void)on, -1; }
+int plat_save_header(const char *image, void *header, size_t n, int write) {
+    return (void)image, (void)header, (void)n, (void)write, -1;
+}
+int plat_save_make(const char *image, const char *key, uint32_t blocks, uint32_t system) {
+    return (void)image, (void)key, (void)blocks, (void)system, -1;
+}
