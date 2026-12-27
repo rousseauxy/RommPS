@@ -568,16 +568,47 @@ int plat_play(const plat_game *g, cJSON *run, char *err, int en) {
     return open_title(title, argv, err, en);
 }
 
+/* An app that closed keeps its sandbox for a while: seconds, on firmware 14.
+ * Opening another one before it's gone fails (0x80020010) and puts CE-100016-8
+ * on the screen. */
+static int sandbox_left(void) {
+    DIR *d = opendir("/mnt/sandbox");
+    struct dirent *de;
+    int left = 0;
+    while (d && !left && (de = readdir(d))) {
+        char id[10];
+        if (strlen(de->d_name) < 10 || de->d_name[9] != '_') continue;
+        str_copy(id, sizeof id, de->d_name);
+        left = (!strncmp(id, "PPSA", 4) || !strncmp(id, "CUSA", 4)) && console_valid_title_id(id);
+    }
+    if (d) closedir(d);
+    return left;
+}
+
 int plat_show_app(void) {
+    enum { SANDBOX_WAIT_SEC = 15, SETTLE_SEC = 1, RETRY_SEC = 5 };
     char err[128] = "", *argv[] = {NULL};
     if (!on_home_screen(ROMMPS_ID)) return -1;
-    /* open_title() closes what's in front, and by now that can be someone's game. */
-    if (sceSystemServiceGetAppIdOfRunningBigApp() > 0) {
-        char title[32] = "";
-        return plat_running_title(title, sizeof title) == 1 && !strcmp(title, ROMMPS_ID) ? 0 : -1;
+    for (int tries = 0; tries < 2; tries++) {
+        if (tries) sleep(RETRY_SEC);
+        int waited = 0;
+        /* One left behind for good isn't waited for longer than this. */
+        while (sceSystemServiceGetAppIdOfRunningBigApp() <= 0 && sandbox_left() && waited < SANDBOX_WAIT_SEC * 10) {
+            usleep(100 * 1000);
+            waited++;
+        }
+        if (waited) {
+            LOGI("RommPS: waited %d.%d s for the last app's sandbox to go", waited / 10, waited % 10);
+            sleep(SETTLE_SEC);
+        }
+        /* open_title() closes what's in front, and by now that can be someone's game. */
+        if (sceSystemServiceGetAppIdOfRunningBigApp() > 0) {
+            char title[32] = "";
+            return plat_running_title(title, sizeof title) == 1 && !strcmp(title, ROMMPS_ID) ? 0 : -1;
+        }
+        if (open_title(ROMMPS_ID, argv, err, sizeof err) == 0) return 0;
+        LOGW("RommPS: %s", err);
     }
-    if (open_title(ROMMPS_ID, argv, err, sizeof err) == 0) return 0;
-    LOGW("RommPS: %s", err);
     return -1;
 }
 

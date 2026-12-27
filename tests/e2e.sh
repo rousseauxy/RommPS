@@ -268,7 +268,11 @@ post /api/sync >/dev/null; sleep 2
 echo "PPSA00000" > "$T/data/alive"; rm "$T/data/foreground"; sleep 7
 ! grep -q "game PPSA00000 closed" "$T/daemon.log" || fail "a console resting with the game open counted as the game closing"
 [[ "$(cat "$RA/saves/Snes9x/Super Metroid (USA).srm")" == "server-save" ]] || fail "a download came down while the game rested"
-rm "$T/data/alive"
+# The app comes in front while the game's process is still there: the game has closed, and another can start.
+echo "PPSA76677" > "$T/data/foreground"
+for _ in $(seq 1 20); do grep -q "game PPSA00000 closed" "$T/daemon.log" && break; sleep 0.5; done
+grep -q "game PPSA00000 closed" "$T/daemon.log" || fail "a process left behind kept a closed game open while the app was in front"
+rm "$T/data/alive" "$T/data/foreground"
 for _ in $(seq 1 30); do [[ "$(last reason)" == "game exited" ]] && break; sleep 0.5; done
 [[ "$(cat "$RA/saves/Snes9x/Super Metroid (USA).srm")" == "from-other-device" ]] || fail "deferred download not applied after exit"
 sleep 3 # let the watcher see our own download settle (no-op sync)
