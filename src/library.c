@@ -1056,10 +1056,22 @@ static const char *games_dir(const profile_map *m, const char *name, char *buf, 
 
 static int by_name(const void *a, const void *b) { return strcmp(a, b); }
 
-/* A game's packages: the file itself, or every .pkg of its folder. */
-static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], int *n) {
+/* A file named .pkg that the console can't install: what a tool kept beside
+ * the package it made ("...-original.pkg", "\x7FLIH"). A package starts with
+ * "\x7FCNT", a PS5 one with "\x7F" "FIH". */
+static int not_a_package(const char *path) {
+    char h[4] = "";
+    FILE *f = fopen(path, "rb");
+    const int ok = f && fread(h, 1, sizeof h, f) == sizeof h;
+    if (f) fclose(f);
+    return ok && h[0] == '\x7F' && memcmp(h + 1, "CNT", 3) != 0 && memcmp(h + 1, "FIH", 3) != 0;
+}
+
+/* A game's .pkg files, the file itself or those of its folder: its packages,
+ * or (others) what's named like one and isn't. */
+static void pkg_files(const char *path, int depth, int others, char (*out)[PATH_MAX_LEN], int *n) {
     if (!dir_exists(path)) {
-        if (str_ends_with_ci(path, ".pkg") && *n < MAX_PACKAGES) str_copy(out[(*n)++], PATH_MAX_LEN, path);
+        if (str_ends_with_ci(path, ".pkg") && *n < MAX_PACKAGES && not_a_package(path) == others) str_copy(out[(*n)++], PATH_MAX_LEN, path);
         return;
     }
     DIR *d = depth <= 2 ? opendir(path) : NULL;
@@ -1068,10 +1080,12 @@ static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], 
         char sub[PATH_MAX_LEN];
         if (de->d_name[0] == '.') continue;
         path_join(sub, sizeof sub, path, de->d_name);
-        packages_in(sub, depth + 1, out, n);
+        pkg_files(sub, depth + 1, others, out, n);
     }
     if (d) closedir(d);
 }
+
+static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], int *n) { pkg_files(path, depth, 0, out, n); }
 
 /* Hands a game's packages to the console's installer, in name order: a
  * game's own comes before its update and add-ons the way they're usually
@@ -1494,6 +1508,13 @@ static int settle_tasks(void) {
                 if (!f) continue;
                 fclose(f);
                 emptied++;
+            }
+            /* What came along and couldn't be installed goes with them. */
+            here = 0;
+            pkg_files(a->path, 0, 1, pkgs, &here);
+            for (int k = 0; k < here; k++) {
+                FILE *f = fopen(pkgs[k], "wb");
+                if (f) fclose(f);
             }
             LOGI("%s is installed (%s): the %s deleted", a->name, id,
                  emptied == 1 ? "package it came from is" : "packages it came from are");

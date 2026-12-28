@@ -273,6 +273,7 @@ settle_wait() { sleep 6; row "$1" >/dev/null; sleep 6; row "$1" >/dev/null; } # 
 fetch() { while read -r url path; do curl -sf "$url" >/dev/null || fail "can't fetch $path"; done < "$T/data/offers"; } # as the console does
 echo "17. a folder of packages: installed, kept while one is still on its way, emptied once all are in"
 admin rom "$(python3 -c "import json; print(json.dumps({'id':742,'platform_id':74,'name':'Seventh','fs_name':'Seventh','files':[
+  {'id':7420,'file_name':'Seventh [PPSA00907]-original.pkg','sub':'','content':chr(127)+'LIH, no package'},
   {'id':7421,'file_name':'Seventh [PPSA00907].pkg','sub':'','content':'the game'},
   {'id':7422,'file_name':'EP0001-PPSA00907_00-ADDON00000000001.pkg','sub':'dlc','content':'an add-on'}]}))")"
 : > "$T/data/offers"
@@ -280,6 +281,8 @@ post /api/download '{"rom_id":742,"name":"Seventh"}' >/dev/null
 for _ in $(seq 1 80); do [[ "$(job 742)" == done* ]] && break; sleep 0.25; done
 G="$T/games/PS5/Seventh"; P1="$G/Seventh [PPSA00907].pkg"; P2="$G/dlc/EP0001-PPSA00907_00-ADDON00000000001.pkg"
 [[ -s "$P1" && -s "$P2" ]] || fail "both packages must be here: $(find "$G")"
+grep -qF "$P1" "$T/data/installs" && ! grep -qF -- "-original.pkg" "$T/data/installs" \
+  || fail "the game goes to the console, the file that's no package doesn't: $(tail -3 "$T/data/installs")"
 [[ "$(row 742)" == "True False None" ]] || fail "a folder's packages, not installed: $(row 742)"
 mkdir -p "$T/apps/PPSA00907"; touch "$T/apps/PPSA00907/app.json"
 printf '%s done\n%s done\n' "$(basename "$P1")" "$(basename "$P2")" > "$T/data/install_state"
@@ -293,6 +296,7 @@ r=$(curl -s -X POST "$API/api/install" -d '{"rom_id":742}')
 printf '%s done\n' "$(basename "$P2")" > "$T/data/install_state" # the console forgets the first, which was done
 settle_wait 742
 [[ -f "$P1" && ! -s "$P1" && -f "$P2" && ! -s "$P2" ]] || fail "every package is in, so they go: $(ls -laR "$G")"
+[[ -z "$(find "$G" -type f -size +0)" ]] || fail "the file that's no package goes with them: $(ls -laR "$G")"
 [[ "$(row 742)" == "True True None" ]] || fail "it's installed: $(row 742)"
 
 echo "18. gone from the console: the emptied files go, a drive that isn't there is no reason to"
