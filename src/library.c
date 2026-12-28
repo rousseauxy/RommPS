@@ -1209,6 +1209,102 @@ static void smp_sources(const char *path, int depth, cJSON *out) {
     if (d) closedir(d);
 }
 
+/* How many packages a game ShadowMountPlus mounts has beside it; 0 for any
+ * other game. The game isn't the console's to install then, and its add-ons
+ * only once ShadowMountPlus has mounted it: library_install_addons. */
+static int mounted_addons(const char *game) {
+    cJSON *at = cJSON_CreateArray();
+    smp_sources(game, 0, at);
+    char (*pkgs)[PATH_MAX_LEN] = cJSON_GetArraySize(at) ? malloc(sizeof *pkgs * MAX_PACKAGES) : NULL;
+    int n = 0;
+    if (pkgs) packages_in(game, 0, pkgs, &n);
+    free(pkgs);
+    cJSON_Delete(at);
+    return n;
+}
+
+/* A package's content id ("EP0001-PPSA00001_00-SOMEADDON0000001"): at 0x40 of
+ * its "\x7FCNT" header, which a PS5 package says at 0x58 where to find. */
+static int package_content_id(const char *path, char out[37]) {
+    unsigned char h[0x64] = {0};
+    uint64_t at = 0;
+    FILE *f = fopen(path, "rb");
+    int ok = f && fread(h, 1, sizeof h, f) == sizeof h;
+    if (ok && !memcmp(h, "\x7F" "FIH", 4)) {
+        for (int i = 7; i >= 0; i--) at = at << 8 | h[0x58 + i];
+        ok = at < INT64_MAX && fseeko(f, (off_t)at, SEEK_SET) == 0 && fread(h, 1, sizeof h, f) == sizeof h;
+    }
+    if (f) fclose(f);
+    if (!ok || memcmp(h, "\x7F" "CNT", 4) != 0 || h[0x46] != '-' || h[0x50] != '_') return -1;
+    memcpy(out, h + 0x40, 36);
+    out[36] = 0;
+    return 0;
+}
+
+static int holds(const char *in, size_t n, const char *what) {
+    const size_t len = strlen(what);
+    for (size_t i = 0; in && i + len <= n; i++)
+        if (!memcmp(in + i, what, len)) return 1;
+    return 0;
+}
+
+/* The add-ons in a mounted game's folder: packages with the game's title id
+ * and a content id of their own. One with the game's content id is the game
+ * again or an update of it: the console would put it in place of the one
+ * that's mounted. id gets the title id. */
+static cJSON *addons_in(const char *game, char *id, size_t idn) {
+    cJSON *at = cJSON_CreateArray(), *out = cJSON_CreateArray();
+    char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES), sfo[PATH_MAX_LEN], own[24];
+    int n = 0;
+    size_t len = 0;
+    smp_sources(game, 0, at);
+    const cJSON *source = cJSON_GetArrayItem(at, 0);
+    if (pkgs && source && gameid_ps4(source->valuestring, id, idn) == 0) {
+        path_join(sfo, sizeof sfo, source->valuestring, "sce_sys/param.json");
+        if (!file_exists(sfo)) path_join(sfo, sizeof sfo, source->valuestring, "sce_sys/param.sfo");
+        char *says = read_file(sfo, &len);
+        snprintf(own, sizeof own, "-%s_", id);
+        if (holds(says, len, own)) packages_in(game, 0, pkgs, &n);
+        if (n) qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
+        for (int i = 0; i < n; i++) {
+            char content[37];
+            if (package_content_id(pkgs[i], content) == 0 && !strncmp(content + 6, own, strlen(own)) &&
+                !holds(says, len, content))
+                cJSON_AddItemToArray(out, cJSON_CreateString(pkgs[i]));
+            else
+                LOGI("%s: not an add-on of %s, left where it is", pkgs[i], id);
+        }
+        free(says);
+    }
+    free(pkgs);
+    cJSON_Delete(at);
+    return out;
+}
+
+/* Has library_install_addons install a mounted game's add-ons. How many. */
+static int addons_wait(const char *game, const char *name) {
+    char id[16] = "";
+    cJSON *found = addons_in(game, id, sizeof id);
+    const int n = cJSON_GetArraySize(found);
+    state_lock();
+    cJSON *e = state_entry("roms", game);
+    if (e) {
+        cJSON_DeleteItemFromObjectCaseSensitive(e, "addons");
+        if (n) {
+            jset_str(e, "game_id", id);
+            jset_num(e, "addons_at", 0);
+            jset_num(e, "addons_tries", 0);
+            cJSON_AddItemToObject(e, "addons", found);
+            found = NULL;
+        }
+        state_save();
+    }
+    state_unlock();
+    cJSON_Delete(found);
+    if (n) LOGI("%s: %d add-on%s to install once the %s has the game", name, n, n == 1 ? "" : "s", plat_here());
+    return n;
+}
+
 /* ShadowMountPlus's list with these lines added (add) or taken out, every
  * other line as it was. 0 when the list holds what it should. */
 static int smp_list_edit(const char *list, const cJSON *lines, int add) {
@@ -1592,6 +1688,76 @@ void library_settle_installs(void) {
     pthread_mutex_unlock(&lock);
 }
 
+#define ADDONS_AFTER_SEC 10 /* from the console having the game to its add-ons */
+#define ADDONS_AGAIN_SEC 30
+#define ADDONS_TRIES 3
+
+/* One game's add-ons, handed to the console's installer. Those it turns down
+ * are tried again in a while, and said when that doesn't help. They all stay
+ * where they are: they're part of the game's folder. */
+static void install_addons(const char *game, const char *name, const cJSON *addons, int tries) {
+    cJSON *left = cJSON_CreateArray();
+    const cJSON *a;
+    char err[160] = "";
+    int taken = 0;
+    cJSON_ArrayForEach(a, addons) {
+        char task[96];
+        const int64_t size = file_size(a->valuestring), room = plat_install_room(1);
+        if (size <= 0) continue; /* deleted meanwhile */
+        if (room >= 0 && size > room) str_copy(err, sizeof err, "there's no room for it");
+        else if (plat_install_package(a->valuestring, path_basename(a->valuestring), task, sizeof task, err, sizeof err) == 0) {
+            taken++;
+            continue;
+        }
+        cJSON_AddItemToArray(left, cJSON_CreateString(a->valuestring));
+    }
+    const int n = cJSON_GetArraySize(left), over = !n || tries + 1 >= ADDONS_TRIES;
+    state_lock();
+    cJSON *e = state_entry("roms", game);
+    if (e) {
+        cJSON_DeleteItemFromObjectCaseSensitive(e, "addons");
+        if (!over) {
+            jset_num(e, "addons_tries", tries + 1);
+            jset_num(e, "addons_at", (double)time(NULL) + ADDONS_AGAIN_SEC);
+            cJSON_AddItemToObject(e, "addons", left);
+            left = NULL;
+        }
+        state_save();
+    }
+    state_unlock();
+    cJSON_Delete(left);
+    if (taken) LOGI("%s: %d add-on%s handed to the console to install", name, taken, taken == 1 ? "" : "s");
+    if (n) LOGW("%s: %d add-on%s not installed (try %d): %s", name, n, n == 1 ? "" : "s", tries + 1, err);
+    if (n && over) plat_notify("%s: %s\n%d add-on%s not installed: %s", plat_product(), name, n, n == 1 ? "" : "s", err);
+}
+
+void library_install_addons(void) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    if (pthread_mutex_trylock(&lock) != 0) return;
+    char game[PATH_MAX_LEN] = "", name[256] = "";
+    cJSON *addons = NULL, *e;
+    int tries = 0;
+    const double now = (double)time(NULL);
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms")) {
+        const cJSON *waiting = cJSON_GetObjectItemCaseSensitive(e, "addons");
+        const double at = jget_num(e, "addons_at", 0);
+        if (!cJSON_IsArray(waiting) || !detect_app_installed(jget_str(e, "game_id", ""))) continue;
+        if (at <= 0) jset_num(e, "addons_at", now + ADDONS_AFTER_SEC);
+        /* A clock set back meanwhile is no reason to wait longer. */
+        if (at <= 0 || (at > now && at <= now + ADDONS_AGAIN_SEC)) continue;
+        str_copy(game, sizeof game, e->string);
+        str_copy(name, sizeof name, jget_str(e, "name", path_basename(e->string)));
+        tries = (int)jget_num(e, "addons_tries", 0);
+        addons = cJSON_Duplicate(waiting, 1);
+        break;
+    }
+    state_unlock();
+    if (addons) install_addons(game, name, addons, tries);
+    cJSON_Delete(addons);
+    pthread_mutex_unlock(&lock);
+}
+
 /* Whether the console is still at work on the game's packages, fetching
  * them from this run of ours (an earlier one's links are gone). */
 static int being_installed(const char *game) {
@@ -1673,6 +1839,11 @@ int library_install_rom(int rom_id, char *err, int en) {
     char game[PATH_MAX_LEN], name[256] = "";
     if (rom_id <= 0 || !package_here(rom_id, game, sizeof game, NULL)) {
         snprintf(err, (size_t)en, "no package of this game on the %s to install", plat_here());
+        return -1;
+    }
+    if (mounted_addons(game)) {
+        if (addons_wait(game, path_basename(game))) return 0;
+        snprintf(err, (size_t)en, "there's no add-on of this game in its folder");
         return -1;
     }
     state_lock();
@@ -1883,11 +2054,13 @@ static void run_rom_job(job *j) {
         vita_ready(m, game, j->name);
         char why[160] = "";
         if (m->console_games) smp_list_game(m, game, j->name);
-        if (m->console_games && install_packages(j, game, j->name, why, sizeof why) < 0) {
+        const int addons = m->console_games ? mounted_addons(game) : 0;
+        if (m->console_games && !addons && install_packages(j, game, j->name, why, sizeof why) < 0) {
             /* It's here either way: Install tries again without the download. */
             job_end(j, JOB_ERROR, "Downloaded, but not installed: %s", why);
         } else {
             finish_download(j, maps, n, rom, m, game);
+            if (addons) addons_wait(game, j->name);
         }
     } else {
         if (cancelled(j) && !(multi && had)) discard_partial(dest, multi);
@@ -3694,11 +3867,17 @@ void library_pages_forget(void) {
 
 /* A package's "app_installed", as things are now: there once the package is
  * here, true once the console has its app. RomM's lists come without a
- * folder's files, so for a folder it's what's here that says "package". */
+ * folder's files, so for a folder it's what's here that says "package". One
+ * ShadowMountPlus mounts isn't ours to install: no package until it's there. */
 static void package_state(cJSON *o) {
     int app = 0;
+    char game[PATH_MAX_LEN];
     cJSON_DeleteItemFromObjectCaseSensitive(o, "app_installed");
-    if (!package_here((int)jget_num(o, "id", 0), NULL, 0, &app)) return;
+    if (!package_here((int)jget_num(o, "id", 0), game, sizeof game, &app)) return;
+    if (!app && mounted_addons(game)) {
+        cJSON_DeleteItemFromObjectCaseSensitive(o, "package");
+        return;
+    }
     if (!cJSON_GetObjectItemCaseSensitive(o, "package")) cJSON_AddBoolToObject(o, "package", 1);
     cJSON_AddBoolToObject(o, "app_installed", app);
     const cJSON *e;

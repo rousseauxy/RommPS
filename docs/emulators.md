@@ -349,7 +349,7 @@ Mega Drive, Sega CD and 32X games (BlastEm). Cartridge saves sync in a slot of t
 
 ### PS4 and PS5 games
 
-The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.
+The console's own games. Packages are installed by the console; game folders and disk images go on ShadowMountPlus's list, and the add-on packages in a game folder are installed once the console has the game. Save data syncs as the console keeps it, in a slot of its own, only while the game is closed.
 
 | System | Games | Saves | Save files | Saved as | States | State files | Memory cards |
 |---|---|---|---|---|---|---|---|

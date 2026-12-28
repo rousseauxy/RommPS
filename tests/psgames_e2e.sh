@@ -338,4 +338,44 @@ echo 7 > "$T/data/install_slow"; post /api/install '{"rom_id":744}' >/dev/null |
 echo "it said 0x80B21106" > "$T/data/install_fail" # for the second package, with nobody waiting any more
 until_row 744 "True False it said 0x80B21106" "a package turned down later must show with the game"
 
+echo "21. a game folder with add-ons: installed once ShadowMountPlus has given the console the game, and only add-ons"
+rm -f "$T/data/install_fail" "$T/data/install_slow" "$T/data/install_state"
+# A PS5 package: where its header is at 0x58, the content id at 0x40 of that.
+admin rom "$(python3 -c "
+import json
+def pkg(cid): return '\x7fFIH' + '\0' * 0x54 + '\x70' + '\0' * 0x17 + '\x7fCNT' + '\0' * 0x3c + cid + '\0' * 64
+G, D = 'PPSA00910-app0', 'PPSA00910-app0/_dlc'
+print(json.dumps({'id':745,'platform_id':74,'name':'Tenth','fs_name':'Tenth','files':[
+  {'id':7451,'file_name':'param.json','sub':G+'/sce_sys','content':json.dumps({'titleId':'PPSA00910','contentId':'EP0001-PPSA00910_00-GAME000000000000'})},
+  {'id':7452,'file_name':'eboot.bin','sub':G,'content':'ELF'},
+  {'id':7453,'file_name':'one [PPSA00910].pkg','sub':D,'content':pkg('EP0001-PPSA00910_00-ADDON00000000001')},
+  {'id':7454,'file_name':'two.pkg','sub':D,'content':pkg('EP0001-PPSA00910_00-ADDON00000000002')},
+  {'id':7455,'file_name':'the game.pkg','sub':D,'content':pkg('EP0001-PPSA00910_00-GAME000000000000')},
+  {'id':7456,'file_name':'of another.pkg','sub':D,'content':pkg('EP0001-PPSA00911_00-ADDON00000000001')},
+  {'id':7457,'file_name':'no package.pkg','sub':D,'content':'something else'}]}))")"
+sent=$(wc -l < "$T/data/installs")
+post /api/download '{"rom_id":745,"name":"Tenth"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 745)" =~ ^(done|error) ]] && break; sleep 0.25; done
+[[ "$(job 745)" == done* ]] || fail "the game came down, its add-ons are for later: $(job 745)"
+G="$T/games/PS5/Tenth/PPSA00910-app0"
+grep -qxF "$G" "$T/shadowmount/manual.lst" || fail "the game must be on ShadowMountPlus's list: $(cat "$T/shadowmount/manual.lst")"
+for _ in $(seq 1 20); do grep -q "Tenth: 2 add-ons to install once" "$T/daemon.log" && break; sleep 0.25; done
+grep -q "Tenth: 2 add-ons to install once" "$T/daemon.log" || fail "its two add-ons, and nothing else, must wait: $(grep -a "add-on" "$T/daemon.log")"
+flags() { curl -sf "$API/api/installed?limit=5000" | python3 -c "import json,sys; print(*[(i.get('package'), i.get('app_installed'), i.get('install_error')) for i in json.load(sys.stdin) if i['id'] == 745])"; }
+[[ "$(flags)" == "(None, None, None)" ]] || fail "nothing to press Install for: $(flags)"
+sleep 15; [[ "$(wc -l < "$T/data/installs")" == "$sent" ]] || fail "nothing before the console has the game: $(tail -2 "$T/data/installs")"
+echo "the console's installer said 0x80020002" > "$T/data/install_fail" # at first
+mkdir -p "$T/apps/PPSA00910"; touch "$T/apps/PPSA00910/app.json"
+[[ "$(flags)" == "(True, True, None)" ]] || fail "once the console has it, it's installed: $(flags)"
+for _ in $(seq 1 120); do grep -q "Tenth: 2 add-ons not installed (try 1)" "$T/daemon.log" && break; sleep 0.5; done
+grep -q "Tenth: 2 add-ons not installed (try 1)" "$T/daemon.log" || fail "the add-ons must be tried once the console has the game"
+rm "$T/data/install_fail"
+for _ in $(seq 1 150); do [[ "$(wc -l < "$T/data/installs")" == $((sent + 2)) ]] && break; sleep 0.5; done
+[[ "$(tail -n +$((sent + 1)) "$T/data/installs")" == "$G/_dlc/one [PPSA00910].pkg"$'\n'"$G/_dlc/two.pkg" ]] \
+  || fail "the two add-ons must be installed at the next try, and only those: $(tail -n +$((sent + 1)) "$T/data/installs")"
+grep -aq "add-ons* not installed: " "$T/daemon.log" && fail "nothing to tell the user: it worked"
+[[ "$(job 745)" == done* && -s "$G/_dlc/one [PPSA00910].pkg" && -s "$G/_dlc/two.pkg" ]] || fail "the game stays as it was: $(job 745) $(ls -laR "$G")"
+: > "$T/data/uninstalls"; post /api/delete '{"rom_id":745}' >/dev/null || fail "the game must delete"
+[[ "$(cat "$T/data/uninstalls")" == PPSA00910 && ! -e "$T/games/PS5/Tenth" ]] || fail "deleted: uninstalled, and the whole folder gone: $(find "$T/games/PS5/Tenth" 2>/dev/null)"
+
 echo PASS

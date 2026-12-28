@@ -84,6 +84,10 @@ int library_install_rom(int rom_id, char *err, int en);
  * the name stays as the game's record), and games since uninstalled on the
  * console come off the installed ones. Cheap: called before lists and syncs. */
 void library_settle_installs(void);
+
+/* Installs the add-ons that came down in a game's folder, once the console
+ * has the game (ShadowMountPlus mounts it). Can take a while. */
+void library_install_addons(void);
 cJSON *library_downloads(void);
 int library_busy(void); /* a download is queued or running */
 

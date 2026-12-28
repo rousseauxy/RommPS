@@ -70,6 +70,12 @@ static void *settle_thread(void *arg) {
     return NULL;
 }
 
+static void *addons_thread(void *arg) {
+    (void)arg;
+    library_install_addons();
+    return NULL;
+}
+
 
 /* Lets the PS4 app read which version an installed payload is, so it never
  * replaces a newer one with the copy it carries (platform/ps4/app). */
@@ -292,6 +298,7 @@ static void *app_main(void *arg) {
         if (now - settled >= SETTLE_INTERVAL_SEC) {
             settled = now;
             thread_start(settle_thread, NULL);
+            if (!title[0]) thread_start(addons_thread, NULL);
         }
 
         int on_exit, on_start, delay, interval;
