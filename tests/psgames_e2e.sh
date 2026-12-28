@@ -338,4 +338,14 @@ echo 7 > "$T/data/install_slow"; post /api/install '{"rom_id":744}' >/dev/null |
 echo "it said 0x80B21106" > "$T/data/install_fail" # for the second package, with nobody waiting any more
 until_row 744 "True False it said 0x80B21106" "a package turned down later must show with the game"
 
+echo "a game with a package per song: every one goes to the console, the game too"
+rm -f "$T/data/install_fail" "$T/data/install_slow"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':790,'platform_id':73,'name':'Songs','fs_name':'Songs','files':
+  [{'id':79000+i,'file_name':'Song %02d [CUSA00990].pkg' % i,'sub':'dlc','content':'song %d' % i} for i in range(40)] +
+  [{'id':79900,'file_name':'The Game [CUSA00990].pkg','sub':'dlc','content':'the game'}]}))")"
+post /api/download '{"rom_id":790,"name":"Songs"}' >/dev/null
+for _ in $(seq 1 120); do [[ "$(grep -c CUSA00990 "$T/data/installs")" == 41 ]] && break; sleep 0.25; done
+[[ "$(grep -c CUSA00990 "$T/data/installs")" == 41 ]] && grep -qF "The Game [CUSA00990].pkg" "$T/data/installs" \
+  || fail "$(grep -c CUSA00990 "$T/data/installs") of 41 packages handed over"
+
 echo PASS

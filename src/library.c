@@ -1051,7 +1051,7 @@ static const char *games_dir(const profile_map *m, const char *name, char *buf, 
 
 /* The console's own games: packages are the console's to install, the rest
  * (game folders, disk images) ShadowMountPlus's to find where they land. */
-#define MAX_PACKAGES 32
+#define MAX_PACKAGES 512 /* a music game has one per song */
 #define ROM_PLACES 8 /* one per emulator that has it, a few at most */
 
 static int by_name(const void *a, const void *b) { return strcmp(a, b); }
@@ -1085,6 +1085,7 @@ static int hand_packages(job *j, const char *game, const char *name, char *err, 
     cJSON *tasks = cJSON_CreateArray(); /* what the console calls each, to ask after it (library_settle_installs) */
     packages_in(game, 0, pkgs, &n);
     qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
+    if (n == MAX_PACKAGES) LOGW("%s: only the first %d packages of its folder are looked at", name, n);
     /* The console's installer throws out the copy it has before it reads the
      * new one, and when it then turns the new one down the user has neither. */
     char have[16] = "";
