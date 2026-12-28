@@ -338,14 +338,19 @@ echo 7 > "$T/data/install_slow"; post /api/install '{"rom_id":744}' >/dev/null |
 echo "it said 0x80B21106" > "$T/data/install_fail" # for the second package, with nobody waiting any more
 until_row 744 "True False it said 0x80B21106" "a package turned down later must show with the game"
 
-echo "a game with a package per song: every one goes to the console, the game too"
+echo "a game with a package per song: every one goes to the console, the game first"
 rm -f "$T/data/install_fail" "$T/data/install_slow"
-admin rom "$(python3 -c "import json; print(json.dumps({'id':790,'platform_id':73,'name':'Songs','fs_name':'Songs','files':
-  [{'id':79000+i,'file_name':'Song %02d [CUSA00990].pkg' % i,'sub':'dlc','content':'song %d' % i} for i in range(40)] +
-  [{'id':79900,'file_name':'The Game [CUSA00990].pkg','sub':'dlc','content':'the game'}]}))")"
+admin rom "$(python3 -c "import json
+def pkg(kind, name): return (chr(127) + 'CNT').ljust(64, chr(0)) + ('UP0001-CUSA00990_00-' + name.ljust(16, '0')).ljust(55, chr(0)) + chr(kind)
+def ps5(inner): return (chr(127) + 'FIH').ljust(88, chr(0)) + chr(112) + chr(0) * 23 + inner # which says where it starts
+print(json.dumps({'id':790,'platform_id':73,'name':'Songs','fs_name':'Songs','files':
+  [{'id':79000+i,'file_name':'Song %02d [CUSA00990].pkg' % i,'sub':'dlc','content':pkg(27, 'SONG%d' % i) if i else ps5(pkg(33, 'SONG'))} for i in range(40)] +
+  [{'id':79900,'file_name':'The Game [CUSA00990].pkg','sub':'dlc','content':pkg(26, 'GAME')}]}))")"
 post /api/download '{"rom_id":790,"name":"Songs"}' >/dev/null
 for _ in $(seq 1 120); do [[ "$(grep -c CUSA00990 "$T/data/installs")" == 41 ]] && break; sleep 0.25; done
 [[ "$(grep -c CUSA00990 "$T/data/installs")" == 41 ]] && grep -qF "The Game [CUSA00990].pkg" "$T/data/installs" \
   || fail "$(grep -c CUSA00990 "$T/data/installs") of 41 packages handed over"
+[[ "$(grep CUSA00990 "$T/data/installs" | sed 's|.*/||' | head -3 | tr '\n' ' ')" == "The Game [CUSA00990].pkg Song 00 [CUSA00990].pkg Song 01 [CUSA00990].pkg " ]] \
+  || fail "the game goes first, then the songs by name: $(grep CUSA00990 "$T/data/installs" | sed 's|.*/||' | head -3)"
 
 echo PASS

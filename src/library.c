@@ -1073,10 +1073,41 @@ static void packages_in(const char *path, int depth, char (*out)[PATH_MAX_LEN], 
     if (d) closedir(d);
 }
 
-/* Hands a game's packages to the console's installer, in name order: a
- * game's own comes before its update and add-ons the way they're usually
- * named ("...-A0100-V0100" before "-A0101-V0105"), and the console sorts
- * out the rest. How many it took; 0 for a game with no package in it; -1
+/* Whether a package says it's an add-on: its content type, at 0x74 of the
+ * "\x7FCNT" header, which a PS5 package says at 0x58 where to find. */
+static int addon_package(const char *path) {
+    unsigned char h[0x78] = {0};
+    uint64_t at = 0;
+    FILE *f = fopen(path, "rb");
+    int ok = f && fread(h, 1, sizeof h, f) == sizeof h;
+    if (ok && !memcmp(h, "\x7F" "FIH", 4)) {
+        for (int i = 7; i >= 0; i--) at = at << 8 | h[0x58 + i];
+        ok = at < INT64_MAX && fseeko(f, (off_t)at, SEEK_SET) == 0 && fread(h, 1, sizeof h, f) == sizeof h;
+    }
+    if (f) fclose(f);
+    return ok && !memcmp(h, "\x7F" "CNT", 4) && !h[0x74] && !h[0x75] && !h[0x76] &&
+           (h[0x77] == 0x1B || h[0x77] == 0x21); /* a PS4 game's, a PS5 game's */
+}
+
+/* In name order, the add-ons after the rest: whatever stops the console
+ * halfway, the game went first. */
+static void sort_packages(char (*pkgs)[PATH_MAX_LEN], int n) {
+    char (*addons)[PATH_MAX_LEN] = n > 1 ? malloc(sizeof *addons * (size_t)n) : NULL;
+    int k = 0, first = 0;
+    qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
+    if (!addons) return;
+    for (int i = 0; i < n; i++) {
+        if (addon_package(pkgs[i])) memcpy(addons[k++], pkgs[i], sizeof *pkgs);
+        else if (first++ != i) memcpy(pkgs[first - 1], pkgs[i], sizeof *pkgs);
+    }
+    memcpy(pkgs + first, addons, sizeof *pkgs * (size_t)k);
+    free(addons);
+}
+
+/* Hands a game's packages to the console's installer, the add-ons last and
+ * otherwise in name order: a game's own comes before its update the way
+ * they're usually named ("...-A0100-V0100" before "-A0101-V0105"), and the
+ * console sorts out the rest. How many it took; 0 for a game with no package in it; -1
  * with why when the console turned one down. j, when given, shows it. */
 static int hand_packages(job *j, const char *game, const char *name, char *err, size_t en) {
     char (*pkgs)[PATH_MAX_LEN] = malloc(sizeof *pkgs * MAX_PACKAGES);
@@ -1084,7 +1115,7 @@ static int hand_packages(job *j, const char *game, const char *name, char *err, 
     if (!pkgs) return 0;
     cJSON *tasks = cJSON_CreateArray(); /* what the console calls each, to ask after it (library_settle_installs) */
     packages_in(game, 0, pkgs, &n);
-    qsort(pkgs, (size_t)n, sizeof *pkgs, by_name);
+    sort_packages(pkgs, n);
     if (n == MAX_PACKAGES) LOGW("%s: only the first %d packages of its folder are looked at", name, n);
     /* The console's installer throws out the copy it has before it reads the
      * new one, and when it then turns the new one down the user has neither. */
