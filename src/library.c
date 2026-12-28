@@ -1115,7 +1115,8 @@ static int install_packages(job *j, const char *game, const char *name, char *er
 
 /* What ShadowMountPlus mounts: a disk image, or a folder with a game's
  * sce_sys in it. */
-static int smp_image(const char *path) { return ext_in_list(path, ".ffpkg,.exfat,.ffpfs,.ffpfsc") && file_exists(path); }
+#define SMP_IMAGES ".ffpkg,.exfat,.ffpfs,.ffpfsc"
+static int smp_image(const char *path) { return ext_in_list(path, SMP_IMAGES) && file_exists(path); }
 static int smp_folder(const char *path) {
     char p[PATH_MAX_LEN];
     path_join(p, sizeof p, path, "sce_sys/param.json");
@@ -1232,13 +1233,19 @@ static void smp_list_game(const profile_map *m, const char *game, const char *na
     cJSON_Delete(lines);
 }
 
-/* Whether a game RomM lists is a package: its one file, or one of its folder's. */
+/* Whether a game RomM lists is a package: its one file, or one of its folder's.
+ * A folder with the game itself in it, as files or a disk image, isn't: the
+ * packages beside those are its add-ons. */
 static int rom_is_package(const cJSON *rom) {
     const cJSON *f;
+    int package = 0;
     if (str_ends_with_ci(jget_str(rom, "fs_name", ""), ".pkg")) return 1;
-    cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(rom, "files"))
-        if (str_ends_with_ci(jget_str(f, "file_name", ""), ".pkg")) return 1;
-    return 0;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(rom, "files")) {
+        const char *name = jget_str(f, "file_name", "");
+        if (!strcasecmp(name, "eboot.bin") || ext_in_list(name, SMP_IMAGES)) return 0;
+        package |= str_ends_with_ci(name, ".pkg");
+    }
+    return package;
 }
 
 /* The RomM platforms whose games are the console's own (a profile with
@@ -2986,6 +2993,10 @@ cJSON *library_details(int rom_id, char *err, int en) {
     cJSON *out = cJSON_CreateObject();
     cJSON_AddNumberToObject(out, "id", rom_id);
     add_version(out, rom);
+    /* RomM's lists come without a folder's files, so only this can say whether
+     * one that isn't here yet is a package. */
+    if (console_platform(jget_str(rom, "platform_slug", ""), jget_str(rom, "platform_fs_slug", "")))
+        cJSON_AddBoolToObject(out, "package", rom_is_package(rom));
     /* What a download would bring, or why it can't. */
     const int nx = is_switch(jget_str(rom, "platform_slug", ""));
     if (!nx) add_version_list(out, rom);

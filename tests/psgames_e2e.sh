@@ -237,4 +237,17 @@ mkdir -p "$T/apps/CUSA00903"
 [[ -f "$T/games/PS4/Fourth [CUSA00903].pkg" && ! -s "$T/games/PS4/Fourth [CUSA00903].pkg" ]] || fail "an installed game gets its empty file: $(ls -la "$T/games/PS4")"
 [[ ! -s "$T/data/installs" || "$(grep -c Fourth "$T/data/installs")" == 0 ]] || fail "a game that's installed already was installed again"
 
+echo "a game's page says whether it's a package, by its files: a folder of packages is, a game's own files with add-ons beside them aren't"
+folder_rom() { admin rom "$(python3 -c "
+import json, sys
+print(json.dumps({'id': int(sys.argv[1]), 'platform_id': 74, 'name': 'Rom ' + sys.argv[1], 'fs_name': 'Rom ' + sys.argv[1], 'files': [
+    {'id': int(sys.argv[1]) * 10 + i, 'file_name': n, 'sub': '', 'content': n} for i, n in enumerate(sys.argv[2:])]}))" "$@")"; }
+says_package() { curl -sf "$API/api/roms/$1/details" | python3 -c "import json,sys; print(json.load(sys.stdin).get('package'))"; }
+folder_rom 780 "The Game.pkg" "Add-on.pkg"
+folder_rom 781 "eboot.bin" "Add-on.pkg"
+folder_rom 782 "The Game.exfat" "Add-on.pkg"
+[[ "$(says_package 780) $(says_package 781) $(says_package 782)" == "True False False" ]] \
+  || fail "packages, a game's files, a disk image: $(says_package 780) $(says_package 781) $(says_package 782)"
+[[ "$(says_package 730) $(says_package 740)" == "True False" ]] || fail "one package, one game folder: $(says_package 730) $(says_package 740)"
+
 echo PASS

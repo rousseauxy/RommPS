@@ -1281,6 +1281,8 @@ const Details &App::details(int rom_id)
         out.achievements = static_cast<int>(num(j.get(), "achievements"));
         out.achievements_earned = static_cast<int>(num(j.get(), "achievements_earned"));
         out.archived = plain(str(j.get(), "archived"));
+        if (const cJSON *p = cJSON_GetObjectItemCaseSensitive(j.get(), "package"))
+            out.package = cJSON_IsTrue(p);
         out.updates = static_cast<int>(num(j.get(), "updates"));
         out.dlc = static_cast<int>(num(j.get(), "dlc"));
         out.title_id = str(j.get(), "title_id");

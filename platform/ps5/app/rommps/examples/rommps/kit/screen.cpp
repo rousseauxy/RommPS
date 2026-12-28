@@ -643,7 +643,11 @@ class RommPS final : public app::Concept
         else if (g->archived || !info.archived.empty())
             actions.push_back({"Archived: can't download", false, 0});
         else
-            actions.push_back({g->package ? "Download and install" : "Download", true, 0}); // a package installs once it's down
+        {
+            // A package installs once it's down. Its files say it's one, the list can't for a folder.
+            const bool package = info.package < 0 ? g->package : info.package > 0;
+            actions.push_back({package ? "Download and install" : "Download", true, 0});
+        }
         // A Switch game's update and DLC, which come with it.
         if (!info.addons.empty())
             actions.push_back({std::string(info.bundle ? "In this folder (" : "Updates and DLC (") +

@@ -85,6 +85,7 @@ struct Details
     int sessions = 0, completion = 0, my_rating = 0;
     int achievements = 0, achievements_earned = 0; // RetroAchievements: the game's, and the user's
     std::string archived;    // why it can't be downloaded: it's an archive
+    int package = -1;        // one of the console's own games: whether it's a package; -1 when not known
     int updates = 0, dlc = 0; // a Switch game's, downloaded with it
     std::string title_id;     // a Switch game's ("0100ABF008968000"), "" otherwise
     struct Addon
