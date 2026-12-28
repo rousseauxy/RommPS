@@ -1512,7 +1512,7 @@ void sync_scan_local_roms(void) {
 }
 
 
-static void say_save_stays(const local_rom *r);
+static void say_save_stays(const local_rom *r, int broken);
 
 static void backup_file(const scan_ctx *c, const char *path, int rom_id) {
     if (c->keep_backups <= 0 || !file_exists(path)) return;
@@ -2866,9 +2866,10 @@ static void scan_bundles(scan_ctx *c) {
             continue;
         }
         if (bundle_for_rom(r, id, &b) != 0) {
-            if (r->map->console_games) say_save_stays(r);
+            if (r->map->console_games) say_save_stays(r, 0);
             continue;
         }
+        if (b.broken) say_save_stays(r, 1);
         /* An Xbox image's save folder is our own copy: the sync once xemu closes sees its changes. */
         if (strcmp(r->map->save_layout, "xbox") != 0 || dir_exists(b.base)) {
             state_lock();
@@ -3084,16 +3085,17 @@ static void say_save_waits(const local_rom *r) {
 }
 
 /* A console's save that couldn't be read, or isn't as expected (pssave.c says
- * why in the log): said once a run, for each game. */
-static void say_save_stays(const local_rom *r) {
-    static int told[64], ntold;
-    for (int i = 0; i < ntold; i++)
-        if (told[i] == r->rom_id) return;
-    if (ntold < 64) told[ntold++] = r->rom_id;
+ * why in the log), or a part of it that's broken: said once a run, for each game. */
+static void say_save_stays(const local_rom *r, int broken) {
+    static int told[2][64], ntold[2];
+    for (int i = 0; i < ntold[broken]; i++)
+        if (told[broken][i] == r->rom_id) return;
+    if (ntold[broken] < 64) told[broken][ntold[broken]++] = r->rom_id;
     if (!notify_on()) return;
     char name[256];
     game_name(r, name, sizeof name);
-    plat_notify("%s: %s\nIts save only stays on this %s: the log says why", plat_product(), name, plat_here());
+    if (broken) plat_notify("%s: %s\nPart of its save is broken on this %s: the rest syncs", plat_product(), name, plat_here());
+    else plat_notify("%s: %s\nIts save only stays on this %s: the log says why", plat_product(), name, plat_here());
 }
 
 /* A save that waits for its game to run once in the emulator (Ryujinx): said

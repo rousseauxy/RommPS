@@ -257,6 +257,42 @@ was=$(opened)
 syncnow
 [[ "$(opened)" == "$was" ]] || fail "a save that was turned down was opened again without a change"
 
+echo "6b2. a save the console calls broken doesn't hold up the game's others, and RomM's good one goes over it"
+sleep 1.1; saves put $U PPSA01325 second ps5 more=three
+syncnow
+sleep 1.1; saves put $U PPSA01325 second ps5 more=half; saves broken $U PPSA01325 second
+saves put $U PPSA01325 third ps5 x=half; saves broken $U PPSA01325 third
+saves put $U PPSA01325 sce_sdmemory ps5h astro=six
+syncnow
+last=$(units 740 | tail -1)
+[[ "$last" == *"/sce_sdmemory/astro=six,"* && "$last" == *"/second/more=three,"* && "$last" != *"/third/"* ]] || fail "the whole save must go up, with the broken one's last good copy: $last"
+grep -q "Part of its save is broken on this console: the rest syncs" "$T/daemon.log" || fail "the user wasn't told that a part is broken"
+n=$(units 740 | wc -l) was=$(opened)
+syncnow
+[[ "$(units 740 | wc -l)" == "$n" && "$(opened)" == "$was" ]] || fail "a broken save must change nothing by itself: $(units 740)"
+[[ "$(grep -c "the console calls third broken" "$T/daemon.log")" == 1 ]] || fail "a broken save must be logged once"
+good=$(python3 - "$MOCK" <<'PY'
+import base64, io, json, sys, urllib.request, zipfile
+get = lambda p: urllib.request.urlopen(sys.argv[1] + "/_admin/" + p).read()
+last = max((s for s in json.loads(get("dump"))["saves"] if s["rom_id"] == 740), key=lambda s: s["id"])
+old, b = zipfile.ZipFile(io.BytesIO(get("save_content?id=%d" % last["id"]))), io.BytesIO()
+with zipfile.ZipFile(b, "w") as z:
+    for n in old.namelist():
+        z.writestr(n, b"seven" if n.endswith("/astro") else old.read(n))
+print(base64.b64encode(b.getvalue()).decode())
+PY
+)
+sleep 1.1; admin save "{\"rom_id\":740,\"slot\":\"autosave-ps5-console-files\",\"file_name\":\"PPSA01325.zip\",\"emulator\":\"ps5-console\",\"content_b64\":\"$good\"}"
+syncnow
+now=$(saves show $U PPSA01325)
+[[ "$now" == *"astro=seven,"* && "$now" == *"second "*"more=three of $U key ok | "*" own |"* ]] || fail "RomM's good save must go over the broken one: $now"
+[[ "$now" == *"third "*"x=half of $U "* ]] || fail "a broken save RomM has none of must stay: $now"
+saves drop $U PPSA01325
+saves put $U PPSA01325 only ps5 x=half; saves broken $U PPSA01325 only
+n=$(units 740 | wc -l)
+syncnow
+[[ "$(units 740 | wc -l)" == "$n" && "$(saves show $U PPSA01325)" == "only "* && "$(saves show $U PPSA01325 | wc -l)" == 1 ]] || fail "with only a broken save, nothing goes either way: $(saves show $U PPSA01325)"
+
 echo "6c. a disk image's title id comes from where it's mounted; another user gets RomM's saves as their own, once they've saved in any game"
 mkdir -p "$T/mnt/Plain Game_9f8e21/sce_sys"; echo '{"titleId":"PPSA07777"}' > "$T/mnt/Plain Game_9f8e21/sce_sys/param.json"
 saves put $U PPSA07777 slot ps5 plain=one

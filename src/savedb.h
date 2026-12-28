@@ -17,8 +17,11 @@ typedef struct {
  * be read, or has saves of more than one. */
 int savedb_owner(const char *list, savedb_account *a);
 
-/* What the list says about a save, without whose it is. NULL when it isn't in it. */
+/* What the list says about a save, without whose it is. NULL when it isn't in it, or is broken. */
 cJSON *savedb_get(const char *list, const char *title, const char *name);
+
+/* Whether the list calls a save broken: the console opens it for nobody. */
+int savedb_broken(const char *list, const char *title, const char *name);
 
 typedef struct {
     const char *name;

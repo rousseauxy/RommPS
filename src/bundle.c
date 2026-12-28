@@ -442,7 +442,7 @@ int bundle_open(bundle *b, const char *layout, const char *id, const char *also,
         const char *vars[] = {"game_id", id, NULL};
         time_t saved = 0;
         str_template(b->dir2, sizeof b->dir2, base, vars);
-        if (pssave_copy_dir(b->dir2, b->dir, sizeof b->dir) != 0 || pssave_take(b->dir2, b->dir, !strcmp(b->also, "as-is"), &saved) != 0) return -1;
+        if (pssave_copy_dir(b->dir2, b->dir, sizeof b->dir) != 0 || pssave_take(b->dir2, b->dir, !strcmp(b->also, "as-is"), &saved, &b->broken) != 0) return -1;
         add_tree(b, b->dir, id, 0);
         b->mtime = saved; /* the save's, not our copy's */
     } else if (!strcmp(layout, "x360")) {

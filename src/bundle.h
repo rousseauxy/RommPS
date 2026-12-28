@@ -87,6 +87,7 @@ typedef struct {
      * Re-releases love saving under the original's id: Midnight Club: LA's
      * Complete Edition (BLUS30442) writes BLUS30190MC4_SAV. */
     char also[64]; /* wiiu: the Cemu account to use ("80000003"), "" for settings.xml's */
+    int broken;    /* psimg: how many of its saves the console calls broken */
     bundle_file *files;
     int n, cap;
     time_t mtime;

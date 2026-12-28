@@ -27,9 +27,11 @@ int pssave_known_user(const char *folder);
 /* Brings copy in line with the game's saves in folder: what's in them, the
  * owner blanked. Only saves that changed are opened. mtime: the last one's.
  * as_is: the copy as it was made last, without looking (the game is open).
- * 0, also with no saves; -1 when one can't be opened, or isn't as expected:
- * then nothing should sync. */
-int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime);
+ * broken: how many the console calls broken. Those keep the copy made of them
+ * while they were whole, if there is one.
+ * 0, also with no saves; -1 when one can't be opened, or isn't as expected, or
+ * there are only broken ones: then nothing should sync. */
+int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime, int *broken);
 
 /* The files under from (its <title id> folder) made into saves of the user
  * folder is of, over the ones by the same name. Each is made anew, opened and

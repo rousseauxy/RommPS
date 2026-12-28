@@ -9,6 +9,7 @@ stands in for them: images, what's in them, their param.sfo, and the lists.
   ps_saves.py <root> drop <user> <title>    the game's saves deleted, as in the console's settings
   ps_saves.py <root> lock <user> <title>    nobody else changes their list until this is killed
   ps_saves.py <root> refuse <user> <title> <on | off>   their list takes no changes
+  ps_saves.py <root> broken <user> <title> <name>       the console calls this save broken
   ps_saves.py <root> show <user> <title>    each save: its files, owner and row
   ps_saves.py <root> sfo-owner <param.sfo | header>
 """
@@ -166,6 +167,10 @@ elif cmd == "refuse":  # the list can be held, but takes no line
     db.execute("DROP TRIGGER IF EXISTS no")
     if args[2] == "on":
         db.execute("CREATE TRIGGER no BEFORE UPDATE ON savedata BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    db.commit()
+elif cmd == "broken":
+    db = open_list(list_of(*args[:2])[1])
+    db.execute("UPDATE savedata SET is_broken = 1 WHERE title_id = ? AND dir_name = ?", args[1:])
     db.commit()
 elif cmd == "drop":
     drop(*args)

@@ -227,7 +227,7 @@ static int take_one(const place *p, const char *name, const char *to) {
     remove_tree(files);
     cJSON *about = savedb_get(p->list, p->title, name);
     if (!about) {
-        LOGW("%s: %s isn't in the console's list of saves, or it's marked as broken there", p->title, name);
+        LOGW("%s: %s isn't in the console's list of saves", p->title, name);
         return -1;
     }
     unsigned char *header = calloc(1, HEADER);
@@ -337,10 +337,22 @@ static time_t newest_seen(const cJSON *seen) {
     return t;
 }
 
-int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime) {
+/* Said once for each time a broken save was written to. */
+static void say_broken(const place *p, const char *name, const char *image, const char *stamp, int copied) {
+    static cJSON *said; /* image -> as it was then */
+    if (!said) said = cJSON_CreateObject();
+    const cJSON *was = cJSON_GetObjectItemCaseSensitive(said, image);
+    if (cJSON_IsString(was) && !strcmp(was->valuestring, stamp)) return;
+    cJSON_DeleteItemFromObjectCaseSensitive(said, image);
+    cJSON_AddStringToObject(said, image, stamp);
+    LOGW("%s: the console calls %s broken: %s", p->title, name, copied ? "RomM keeps its last good copy" : "it doesn't sync");
+}
+
+int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime, int *broken) {
     place p;
     char seen_path[PATH_MAX_LEN];
     *mtime = 0;
+    *broken = 0;
     if (place_of(folder, &p) != 0) return -1;
     pthread_mutex_lock(&g_lock);
     snprintf(seen_path, sizeof seen_path, "%s.json", copy); /* the images as they were when copied */
@@ -368,7 +380,6 @@ int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime) 
         if (!is_part(de->d_name) || stat(image, &st) != 0) continue;
         const char *name = de->d_name + 6;
         snprintf(stamp, sizeof stamp, "%lld %lld", (long long)st.st_size, (long long)st.st_mtime);
-        if (st.st_mtime > *mtime) *mtime = st.st_mtime;
         path_join(files, sizeof files, copy, name);
         const cJSON *was = cJSON_GetObjectItemCaseSensitive(seen, name);
         if (!dir_exists(files) || !cJSON_IsString(was) || strcmp(was->valuestring, stamp) != 0) {
@@ -378,6 +389,14 @@ int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime) 
                 break;
             }
             cJSON_DeleteItemFromObjectCaseSensitive(refused, image);
+            if (savedb_broken(p.list, p.title, name)) {
+                const int copied = dir_exists(files) && cJSON_IsString(was);
+                say_broken(&p, name, image, stamp, copied);
+                if (copied) cJSON_AddStringToObject(now, name, was->valuestring);
+                else remove_tree(files); /* half a copy, if anything */
+                ++*broken;
+                continue;
+            }
             if (!opened++ && plat_save_rights(1) != 0) rc = -1;
             if (!rc) rc = take_one(&p, name, copy);
             if (rc == REFUSED) cJSON_AddStringToObject(refused, image, stamp);
@@ -386,6 +405,8 @@ int pssave_take(const char *folder, const char *copy, int as_is, time_t *mtime) 
     }
     if (d) closedir(d);
     if (opened) plat_save_rights(0);
+    if (!rc && *broken && !now->child) rc = -1; /* not the same as having no saves: RomM's would come down */
+    *mtime = newest_seen(now);
     /* Saves that are gone, gone here too. */
     const cJSON *s;
     cJSON_ArrayForEach(s, seen) {
@@ -606,8 +627,8 @@ int pssave_put(const char *from, const char *folder) {
         if (!rc && (mkdir_p(folder) != 0 || (made && chmod(folder, 0700) != 0))) rc = -1;
         for (int i = 0; i < n && !rc; i++) {
             cJSON *there = file_exists(parts[i].image) ? savedb_get(p.list, p.title, parts[i].name) : NULL;
-            if (file_exists(parts[i].image) && !there) {
-                LOGE("%s: the console's list doesn't know the %s that's there, or calls it broken: left alone", p.title, parts[i].name);
+            if (file_exists(parts[i].image) && !there && !savedb_broken(p.list, p.title, parts[i].name)) {
+                LOGE("%s: the console's list doesn't know the %s that's there: left alone", p.title, parts[i].name);
                 rc = -1;
             }
             cJSON_Delete(there);

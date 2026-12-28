@@ -68,6 +68,20 @@ cJSON *savedb_get(const char *list, const char *title, const char *name) {
     return about;
 }
 
+int savedb_broken(const char *list, const char *title, const char *name) {
+    sqlite3 *db = open_list(list, SQLITE_OPEN_READONLY);
+    sqlite3_stmt *s = db ? prepare(db, "SELECT 1 FROM savedata WHERE title_id = ? AND dir_name = ? AND is_broken <> 0") : NULL;
+    int broken = 0;
+    if (s) {
+        sqlite3_bind_text(s, 1, title, -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(s, 2, name, -1, SQLITE_TRANSIENT);
+        broken = sqlite3_step(s) == SQLITE_ROW;
+    }
+    sqlite3_finalize(s);
+    sqlite3_close(db);
+    return broken;
+}
+
 static void bind_about(sqlite3_stmt *s, const cJSON *about) {
     for (int i = 0; i < (int)ABOUT_N; i++) {
         const cJSON *v = cJSON_GetObjectItemCaseSensitive(about, ABOUT[i]);
@@ -101,7 +115,7 @@ static int run(sqlite3 *db, const char *sql, const char *title, const char *name
 static int put_line(sqlite3 *db, const char *title, const savedb_line *l, uint32_t user, const savedb_account *a) {
     const int there = run(db, "UPDATE savedata SET main_title = ?1, sub_title = ?2, detail = ?3, user_param = ?4, blocks = ?5, free_blocks = ?6, "
                               "size_kib = ?7, system_blocks = ?8, game_title_id = ?9, mtime = ?10, user_id = ?13, account_id = ?14, "
-                              "account_id_in_usb_path = ?15 WHERE title_id = ?11 AND dir_name = ?12",
+                              "account_id_in_usb_path = ?15, is_broken = 0 WHERE title_id = ?11 AND dir_name = ?12",
                           title, l->name, l->about, user, a);
     if (there) return there == 1 ? 0 : -1;
     return run(db, "INSERT INTO savedata (main_title, sub_title, detail, user_param, blocks, free_blocks, size_kib, system_blocks, "
@@ -140,6 +154,7 @@ int savedb_close(savedb *db, int keep) {
 
 int savedb_owner(const char *list, savedb_account *a) { return (void)list, memset(a, 0, sizeof *a), -1; }
 cJSON *savedb_get(const char *list, const char *title, const char *name) { return (void)list, (void)title, (void)name, NULL; }
+int savedb_broken(const char *list, const char *title, const char *name) { return (void)list, (void)title, (void)name, 0; }
 savedb *savedb_hold(const char *list) { return (void)list, NULL; }
 int savedb_put(savedb *db, const char *title, const savedb_line *lines, int n, uint32_t user, const savedb_account *a) {
     return (void)db, (void)title, (void)lines, (void)n, (void)user, (void)a, -1;
