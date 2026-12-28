@@ -280,6 +280,7 @@ static void *app_main(void *arg) {
         web_set_foreground(title);
         sync_set_game_running(title[0] != 0);
 
+        const int changing = users_changing(); /* before the tick, which may finish it */
         users_tick(title);
 
         int on_exit, on_start, delay, interval;
@@ -309,7 +310,7 @@ static void *app_main(void *arg) {
             exit_at = 0;
             /* Someone else signed in: their last sync does it, and the saves
              * go as soon as it's done (users_tick). */
-            if (!users_changing()) sync_request("game exited");
+            if (!changing && !users_changing()) sync_request("game exited");
         }
         if (interval > 0 && !sync_is_running() && sync_last_run() &&
             now - sync_last_run() >= (time_t)interval * 60) {
