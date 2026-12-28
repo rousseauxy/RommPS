@@ -13,6 +13,7 @@ typedef struct {
     char error[256];
     int no_answer; /* no connection at all: refused, unknown host or timed out */
     int aborted;   /* the progress callback stopped it */
+    int disk_error; /* a download that couldn't be written: the errno (ENOSPC: the drive is full) */
 } http_resp;
 
 /* Progress callback: return non-zero to abort. total may be 0 if unknown. */

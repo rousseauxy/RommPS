@@ -269,6 +269,10 @@ class H(BaseHTTPRequestHandler):
         """A game's file, honouring Range as RomM does; after _admin/cut, the
         next one stops halfway with the connection dropped."""
         rng, start, end = self.headers.get("Range", ""), 0, len(data) - 1
+        if fault("content_error"):
+            return self.reply(502, raw=b"<html>502 Bad Gateway</html>", ctype="text/html")
+        if rng and fault("content_whole"):
+            rng = ""
         if rng.startswith("bytes="):
             a, b = rng[6:].split("-")
             start, end = int(a or 0), min(int(b), end) if b else end
@@ -452,7 +456,9 @@ class H(BaseHTTPRequestHandler):
                 # id), "list_short" (that list cut short of its total), "hidden" (the games "ids" left
                 # out of it, as games the user hid are), "get_error" (a 500 for one of "ids"),
                 # "upload_413" (a proxy turning a save upload away before RomM sees it), "platforms_error"
-                # (a 500 for the platform list, which every sync starts with). "n": 0 clears one.
+                # (a 500 for the platform list, which every sync starts with), "content_error" (a proxy's
+                # 502 for a game's file), "content_whole" (a proxy that sends all of a file, whatever part
+                # was asked for). "n": 0 clears one.
                 b = self.json_body()
                 DB.setdefault("faults", {})[b["mode"]] = {"n": int(b.get("n", 1)), "ids": b.get("ids")}
                 return self.reply(200, {"ok": True})
@@ -667,7 +673,7 @@ class H(BaseHTTPRequestHandler):
                         if f["id"] == int(parts[2]):
                             if f.get("gone"):  # listed, but no longer on RomM's disk: nginx's own 404
                                 return self.reply(404, raw=b"<html>404 Not Found</html>", ctype="text/html")
-                            return self.reply(200, raw=f["content"], ctype="application/octet-stream")
+                            return self.send_rom(f["content"], "application/octet-stream")
                 return self.reply(404, {"detail": "file not found"})
             if p == "/api/firmware":
                 pid = int(qs("platform_id", 0))

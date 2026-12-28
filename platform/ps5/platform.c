@@ -123,6 +123,7 @@ static int catalog_var(const char *name, char *out, size_t n) {
 }
 
 static plat_info_t INFO = {
+    .rough_room = 1,
     .name = "ps5",
     .catalog_var = catalog_var,
     .console = "PlayStation 5",

@@ -34,6 +34,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -904,6 +905,14 @@ int plat_launch_elf(const void *elf, size_t len) {
 void plat_mounts_set(const plat_mount *mounts, int n) {
     (void)mounts;
     (void)n;
+}
+
+int plat_room(const char *folder, int64_t *left, int64_t *unused) {
+    struct statvfs s;
+    if (statvfs(folder, &s) != 0) return -1;
+    *left = (int64_t)s.f_bavail * (int64_t)s.f_frsize;
+    *unused = (int64_t)s.f_bfree * (int64_t)s.f_frsize;
+    return 0;
 }
 
 int plat_is_mount(const char *path) {

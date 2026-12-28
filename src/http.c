@@ -4,6 +4,7 @@
 #include <pthread.h>
 
 #include <curl/curl.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -803,6 +804,7 @@ typedef struct {
     int refused;               /* connections the server refused, the download carrying on without them */
     int retried;               /* connections dropped after a server error, their pieces taken by the others */
     http_resp err; /* the first failure's */
+    int disk_err;  /* what the drive said when it took no more: an errno */
     pthread_mutex_t lock;
 } par_dl;
 
@@ -832,11 +834,27 @@ static int64_t piece_len(const par_dl *d, int i) {
 #define PAR_BLOCK ((size_t)4 * 1024 * 1024)
 #define PAR_BLOCK_MIN ((size_t)1024 * 1024)
 
+/* What to say of a write that fell short: a drive that fills up can take part
+ * of it and set no errno. */
+static int disk_errno(void) { return errno ? errno : ENOSPC; }
+
+static void disk_said(http_resp *out, int err) {
+    if (!err) return;
+    out->disk_error = err;
+    snprintf(out->error, sizeof out->error, "it couldn't be written: %s", strerror(err));
+}
+
+static int par_put(par_dl *d, const char *p, size_t n, int64_t at) {
+    errno = 0;
+    if (pwrite(d->fd, p, n, (off_t)at) == (ssize_t)n) return 0;
+    __atomic_store_n(&d->disk_err, disk_errno(), __ATOMIC_RELAXED);
+    return -1;
+}
+
 /* Writes the block out; only then do its bytes count as in place. */
 static int par_flush(par_conn *w) {
     if (!w->nbuf) return 0;
-    const off_t at = (off_t)(w->at - (int64_t)w->nbuf);
-    if (pwrite(w->d->fd, w->buf, w->nbuf, at) != (ssize_t)w->nbuf) return -1;
+    if (par_put(w->d, w->buf, w->nbuf, w->at - (int64_t)w->nbuf)) return -1;
     pthread_mutex_lock(&w->d->lock);
     w->d->written[w->piece] += (int64_t)w->nbuf;
     pthread_mutex_unlock(&w->d->lock);
@@ -854,7 +872,7 @@ static size_t par_write(char *ptr, size_t size, size_t n, void *ud) {
     if (st != 206 || w->at + (int64_t)len > w->end) return 0;
     if (w->nbuf + len > w->cap && par_flush(w)) return 0;
     if (len > w->cap) { /* bigger than a block: straight out */
-        if (pwrite(w->d->fd, ptr, len, (off_t)w->at) != (ssize_t)len) return 0;
+        if (par_put(w->d, ptr, len, w->at)) return 0;
         pthread_mutex_lock(&w->d->lock);
         w->d->written[w->piece] += (int64_t)len;
         pthread_mutex_unlock(&w->d->lock);
@@ -977,6 +995,7 @@ typedef struct {
     int64_t offset, total; /* total: -1 until a Content-Range says it */
     int par, handed;       /* par: big ones may go over several connections */
     int conns, rtt_us;     /* how many, and the round trip that says so; conns 0 until weighed */
+    int disk_err;          /* what the drive said when it took no more: an errno */
 } dl_ctx;
 
 static size_t dl_header(char *b, size_t size, size_t n, void *ud) {
@@ -1010,7 +1029,10 @@ static size_t dl_write(char *p, size_t size, size_t n, void *ud) {
             return 0; /* stops this transfer */
         }
     }
-    return fwrite(p, size, n, k->f);
+    errno = 0;
+    const size_t put = fwrite(p, size, n, k->f);
+    if (put != n) k->disk_err = disk_errno();
+    return put;
 }
 
 /* The rest of a file from offset (what its .part has) on, total bytes in all. */
@@ -1104,6 +1126,7 @@ static int par_download(const char *url, const char *auth, const char *dest, con
     }
     if (d.failed && !aborted) {
         *out = d.err;
+        disk_said(out, d.disk_err);
     } else {
         memset(out, 0, sizeof *out);
         out->aborted = aborted;
@@ -1156,7 +1179,11 @@ static int download_impl(const char *url, const char *auth, const char *dest, in
     curl_easy_setopt(c, CURLOPT_BUFFERSIZE, (long)DOWNLOAD_BUFFER);
     double started = mono_sec();
     CURLcode rc = curl_easy_perform(c);
-    fclose(f);
+    errno = 0;
+    if (fclose(f) != 0 && !k.handed && rc == CURLE_OK) { /* the last of it is only written now */
+        k.disk_err = disk_errno();
+        rc = CURLE_WRITE_ERROR;
+    }
     if (k.handed) {
         finish(c, CURLE_OK, NULL, out, url, errbuf, probe, client); /* it answered */
         curl_slist_free_all(hdrs);
@@ -1172,6 +1199,7 @@ static int download_impl(const char *url, const char *auth, const char *dest, in
     /* "0-" can't be satisfied for an empty file: the answer is that file. */
     const int empty = rc == CURLE_HTTP_RETURNED_ERROR && k.par && offset == 0 && k.total == 0;
     int r = finish(c, empty ? CURLE_OK : rc, NULL, out, url, errbuf, probe, client);
+    if (rc == CURLE_WRITE_ERROR) disk_said(out, k.disk_err);
     if (empty) {
         out->status = 200;
         out->error[0] = 0;
@@ -1192,7 +1220,11 @@ static int download_impl(const char *url, const char *auth, const char *dest, in
     } else if (r == 0) {
         r = -1;
     }
-    if (r != 0 && rc == CURLE_HTTP_RETURNED_ERROR) unlink(part);
+    /* What came before is no start for this file (416, or the server can't
+     * carry on), or the file is gone. RomM only having trouble leaves it. */
+    if (r != 0 && (rc == CURLE_RANGE_ERROR ||
+                   (rc == CURLE_HTTP_RETURNED_ERROR && (!offset || out->status == 404 || out->status == 416))))
+        unlink(part);
     curl_slist_free_all(hdrs);
     handle_give(c);
     return r;

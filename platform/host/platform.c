@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
 #include <sys/utsname.h>
 #include <unistd.h>
 
@@ -25,6 +26,7 @@ static const char *HOMEBREW_DIRS[] = {NULL, NULL}; /* ROMM_SYNC_HOMEBREW; ROMM_S
 static const char *const EMULATOR_DIRS[] = {NULL};
 
 static plat_info_t INFO = {
+    .rough_room = 1,
     .name = "host",
     .console = "PlayStation 5",
     .client = "romm-sync-ps5",
@@ -250,6 +252,22 @@ int plat_app_place(char *out, size_t n) {
 int plat_is_app(const char *title_id) { return !strcmp(title_id, "PPSA76677"); }
 
 int plat_is_mount(const char *path) { (void)path; return 0; }
+
+/* <data>/room: "<left> <unused>" in bytes, in place of the drive's own answer. */
+int plat_room(const char *folder, int64_t *left, int64_t *unused) {
+    struct statvfs s;
+    char p[PATH_MAX_LEN];
+    path_join(p, sizeof p, g_data, "room");
+    char *said = read_file(p, NULL);
+    long long l, u;
+    const int got = said && sscanf(said, "%lld %lld", &l, &u) == 2;
+    free(said);
+    if (got) return *left = l, *unused = u, 0;
+    if (statvfs(folder, &s) != 0) return -1;
+    *left = (int64_t)s.f_bavail * (int64_t)s.f_frsize;
+    *unused = (int64_t)s.f_bfree * (int64_t)s.f_frsize;
+    return 0;
+}
 
 void plat_mounts_set(const plat_mount *mounts, int n) {
     char p[PATH_MAX_LEN], tmp[PATH_MAX_LEN + 8];

@@ -5,6 +5,7 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,6 +123,8 @@ static int romm_away(void) {
     return st == 0 && romm_no_answer(why, sizeof why);
 }
 
+static void unfinished_forget(int rom_id, int disc, int remove);
+
 static void job_end(job *j, job_status st, const char *fmt, const char *arg) {
     const int away = st == JOB_ERROR && !cancelled(j) && romm_away();
     pthread_mutex_lock(&g_q_lock);
@@ -134,7 +137,157 @@ static void job_end(job *j, job_status st, const char *fmt, const char *arg) {
     if (j->status == JOB_DONE) j->done = j->total;
     pthread_mutex_unlock(&g_q_lock);
     if (j->status == JOB_ERROR) LOGE("download of %s failed: %s", j->name, j->error);
-    if (j->status == JOB_CANCELLED) LOGI("download of %s cancelled", j->name);
+    if (j->status == JOB_CANCELLED) {
+        LOGI("download of %s cancelled", j->name);
+        if (j->type == JOB_ROM) unfinished_forget(j->target_id, j->disc, 1);
+    }
+}
+
+/* ---- Room on the drive ---- */
+
+static const char *size_text(char *out, size_t n, int64_t bytes) {
+    if (bytes >= 1000000000) snprintf(out, n, "%.1f GB", (double)bytes / 1e9);
+    else snprintf(out, n, "%.0f MB", (double)bytes / 1e6);
+    return out;
+}
+
+/* Asks the drive a file or folder goes on, there already or not. */
+static int room_for(const char *path, int64_t *left, int64_t *unused) {
+    char at[PATH_MAX_LEN];
+    str_copy(at, sizeof at, path);
+    while (!dir_exists(at)) {
+        char *s = strrchr(at, '/');
+        if (!s || s == at) return plat_room("/", left, unused);
+        *s = 0;
+    }
+    return plat_room(at, left, unused);
+}
+
+/* What's still to come of a file: 0 when it's here whole. */
+static int64_t still_to_come(const char *dest, int64_t size) {
+    char part[PATH_MAX_LEN + 8];
+    snprintf(part, sizeof part, "%s.part", dest);
+    const int64_t came = file_size(part);
+    if (size <= 0 || file_size(dest) == size) return 0;
+    return came > 0 && came <= size ? size - came : size;
+}
+
+/* 0 when it can't fit, and the download ends there. One that takes most of
+ * what a drive says it has left, with what the other downloads still bring,
+ * goes on with a warning where that's a guess. */
+static int fits(job *j, const char *path, int64_t need) {
+    int64_t left, unused;
+    char a[32], b[32], msg[160];
+    if (need <= 0 || room_for(path, &left, &unused) != 0) return 1;
+    size_text(a, sizeof a, need);
+    size_text(b, sizeof b, left);
+    if (need > left) {
+        snprintf(msg, sizeof msg, "not enough room: it needs %s, and the drive has %s left", a, b);
+        job_end(j, JOB_ERROR, "%s", msg);
+        return 0;
+    }
+    int64_t others = 0;
+    pthread_mutex_lock(&g_q_lock);
+    for (const job *p = g_jobs; p; p = p->next)
+        if (p != j && p->status == JOB_RUNNING && p->total > p->done) others += p->total - p->done;
+    pthread_mutex_unlock(&g_q_lock);
+    if (!plat_info()->rough_room || need + others <= left / 2) return 1;
+    size_text(a, sizeof a, need + others);
+    const char *with = others ? " with the other downloads" : "";
+    LOGW("%s: %s to come%s, and the drive says it has %s left: it may not fit", j->name, a, with, b);
+    pthread_mutex_lock(&g_q_lock);
+    snprintf(j->note, sizeof j->note, "May not fit");
+    pthread_mutex_unlock(&g_q_lock);
+    config_lock();
+    const int notify = g_cfg.notify;
+    config_unlock();
+    if (notify) plat_notify("%s: %s\nIt may not fit: it needs %s%s, and the drive says it has %s left", plat_product(), j->name, a, with, b);
+    return 1;
+}
+
+/* A download the drive had no room for is kept as far as it came, over a
+ * restart too, and goes by its game here: "<rom id>:<disc>" -> its row in the
+ * list, the unfinished file, and the game's size in RomM. */
+static void unfinished_key(char *out, size_t n, int rom_id, int disc) { snprintf(out, n, "%d:%d", rom_id, disc); }
+
+/* remove: the unfinished file goes too. disc -1: whichever. */
+static void unfinished_forget(int rom_id, int disc, int remove) {
+    int changed = 0;
+    state_lock();
+    cJSON *all = state_section("unfinished"), *e = all ? all->child : NULL;
+    while (e) {
+        cJSON *next = e->next;
+        if ((int)jget_num(e, "rom_id", 0) == rom_id && (disc < 0 || (int)jget_num(e, "disc", 0) == disc)) {
+            const char *part = jget_str(e, "part", "");
+            if (remove && unlink(part) == 0) LOGI("removed %s, a download that didn't finish", part);
+            cJSON_DeleteItemFromObjectCaseSensitive(all, e->string);
+            changed = 1;
+        }
+        e = next;
+    }
+    if (changed) state_save();
+    state_unlock();
+}
+
+static int is_unfinished(const char *path) {
+    int found = 0;
+    const cJSON *e;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("unfinished")) found |= !strcmp(jget_str(e, "part", ""), path);
+    state_unlock();
+    return found;
+}
+
+/* Another file in RomM by now: what came of the old one is no start for it. */
+static void unfinished_check(const job *j, const cJSON *rom) {
+    char key[32];
+    unfinished_key(key, sizeof key, j->target_id, j->disc);
+    state_lock();
+    const cJSON *e = cJSON_GetObjectItemCaseSensitive(state_section("unfinished"), key);
+    const int other = e && jget_num(e, "size", 0) != jget_num(rom, "fs_size_bytes", 0);
+    state_unlock();
+    if (other) unfinished_forget(j->target_id, j->disc, 1);
+}
+
+/* Ends a download that failed: r says why, dest is the file it was at. */
+static void download_failed(job *j, const cJSON *rom, const char *dest, const http_resp *r) {
+    int64_t left = 0, unused = 0;
+    char key[32], part[PATH_MAX_LEN + 8], b[80], msg[256];
+    if (cancelled(j) || r->disk_error != ENOSPC) {
+        job_end(j, JOB_ERROR, "%s", r->error);
+        return;
+    }
+    snprintf(part, sizeof part, "%s.part", dest);
+    const int known = room_for(dest, &left, &unused) == 0, kept = file_size(part) > 0;
+    LOGW("%s: the drive took no more of %s after %lld bytes (errno %d); it says %lld are left, %lld unused", j->name, dest,
+         (long long)file_size(part), r->disk_error, known ? (long long)left : -1, known ? (long long)unused : -1);
+    snprintf(b, sizeof b, "the drive is full");
+    if (known && left >= 1000000000) snprintf(b, sizeof b, "the drive is full (it says %.1f GB left)", (double)left / 1e9);
+    snprintf(msg, sizeof msg, "%s. Free some room and try again%s", b,
+             kept ? ": it carries on where it stopped. Clearing the list removes what came" : "");
+    if (kept) {
+        unfinished_key(key, sizeof key, j->target_id, j->disc);
+        cJSON *e = cJSON_CreateObject();
+        pthread_mutex_lock(&g_q_lock);
+        cJSON_AddNumberToObject(e, "rom_id", j->target_id);
+        cJSON_AddNumberToObject(e, "disc", j->disc);
+        cJSON_AddStringToObject(e, "name", j->name);
+        cJSON_AddStringToObject(e, "cover", j->cover);
+        cJSON_AddStringToObject(e, "platform", j->platform);
+        cJSON_AddNumberToObject(e, "done", (double)j->done);
+        cJSON_AddNumberToObject(e, "total", (double)j->total);
+        pthread_mutex_unlock(&g_q_lock);
+        cJSON_AddNumberToObject(e, "size", jget_num(rom, "fs_size_bytes", 0));
+        cJSON_AddStringToObject(e, "part", part);
+        cJSON_AddStringToObject(e, "error", msg);
+        state_lock();
+        cJSON *all = state_section("unfinished");
+        cJSON_DeleteItemFromObjectCaseSensitive(all, key);
+        cJSON_AddItemToObject(all, key, e);
+        state_save();
+        state_unlock();
+    }
+    job_end(j, JOB_ERROR, "%s", msg);
 }
 
 static int load_maps(profile_map **maps) {
@@ -951,18 +1104,28 @@ static void run_switch_job(job *j, const cJSON *rom, const profile_map *maps, in
         }
         cJSON_Delete(found);
     }
-    int64_t total = 0;
-    for (int i = 0; i < nf; i++) total += files[i].size > 0 ? files[i].size : 0;
+    int64_t total = 0, need = 0;
+    for (int i = 0; i < nf; i++) {
+        total += files[i].size > 0 ? files[i].size : 0;
+        if (!files[i].had) need += still_to_come(files[i].dest, files[i].size);
+    }
     pthread_mutex_lock(&g_q_lock);
     j->total = total;
     pthread_mutex_unlock(&g_q_lock);
 
-    int ok = 1, ups = 0, dlcs = 0;
+    if (nf && !fits(j, files[0].dest, need)) {
+        cJSON_Delete(addons);
+        free(files);
+        return;
+    }
+
+    int ok = 1, ups = 0, dlcs = 0, at = 0;
     int64_t base = 0;
     http_resp r;
     memset(&r, 0, sizeof r);
     for (int i = 0; i < nf && ok; i++) {
         nx_file *x = &files[i];
+        at = i;
         if (x->had) {
             base += x->size;
             continue;
@@ -989,6 +1152,7 @@ static void run_switch_job(job *j, const cJSON *rom, const profile_map *maps, in
             record_file(files[i].rom_id, files[i].rom, m, files[i].dest, files[i].with, files[i].title);
         }
         for (int i = 0; i < nf; i++) sync_nx_link(m, files[i].dest);
+        unfinished_forget(j->target_id, j->disc, 0);
         LOGI("downloaded %s: %d file%s, %d update, %d DLC%s", j->name, nf, nf == 1 ? "" : "s", ups, dlcs,
              skipped ? " (archived ones left out)" : "");
         /* Another Switch emulator with folders of its own gets the same files. */
@@ -1015,10 +1179,10 @@ static void run_switch_job(job *j, const cJSON *rom, const profile_map *maps, in
         for (int i = 0; i < nf; i++) {
             char part[PATH_MAX_LEN + 8];
             snprintf(part, sizeof part, "%s.part", files[i].dest);
-            unlink(part);
+            if (i != at || cancelled(j) || r.disk_error != ENOSPC) unlink(part);
             if (files[i].got && cancelled(j)) unlink(files[i].dest);
         }
-        job_end(j, JOB_ERROR, "%s", r.error);
+        download_failed(j, rom, files[at].dest, &r);
     }
     cJSON_Delete(addons);
     free(files);
@@ -1396,6 +1560,14 @@ int library_install_rom(int rom_id, char *err, int en) {
     return install_packages(NULL, game, name, err, (size_t)en) > 0 ? 0 : -1;
 }
 
+/* Where a file of a game that's a folder goes, in its folder within it. */
+static void file_place(const cJSON *rom, const cJSON *f, const char *game, char *out, size_t n) {
+    char sub[PATH_MAX_LEN];
+    const char *in = game_subdir(rom, f);
+    if (in[0]) path_join(sub, sizeof sub, game, in);
+    path_join(out, n, in[0] ? sub : game, jget_str(f, "file_name", ""));
+}
+
 static void run_rom_job(job *j) {
     char path[2048], dest[PATH_MAX_LEN];
     snprintf(path, sizeof path, "/api/roms/%d", j->target_id);
@@ -1416,6 +1588,8 @@ static void run_rom_job(job *j) {
     str_copy(j->platform, sizeof j->platform, console_name(rom, "platform_slug", "platform_fs_slug", "platform_display_name"));
     j->total = (int64_t)jget_num(rom, "fs_size_bytes", 0);
     pthread_mutex_unlock(&g_q_lock);
+
+    unfinished_check(j, rom);
 
     profile_map *maps = NULL;
     int n = load_maps(&maps);
@@ -1504,11 +1678,30 @@ static void run_rom_job(job *j) {
         path_join(dest, sizeof dest, dir, fs_name);
         str_copy(game, sizeof game, dest);
     }
+    char fdest[PATH_MAX_LEN]; /* the file it's at */
+    str_copy(fdest, sizeof fdest, dest);
+    int64_t need = 0;
+    if (multi) {
+        const cJSON *f;
+        cJSON_ArrayForEach(f, files) {
+            if (left_out(&lr, rom, f) || other_disc(j, f)) continue;
+            file_place(rom, f, dest, fdest, sizeof fdest);
+            need += still_to_come(fdest, (int64_t)jget_num(f, "file_size_bytes", 0));
+        }
+    } else {
+        need = still_to_come(dest, (int64_t)jget_num(lone ? lone : rom, lone ? "file_size_bytes" : "fs_size_bytes", 0));
+    }
+    if (!fits(j, dest, need)) {
+        profiles_free(maps);
+        cJSON_Delete(rom);
+        return;
+    }
     mkdir_p(wrap ? game : dir);
     /* A game downloaded again: cancelling keeps what was already there. */
     const int had = file_exists(dest) || dir_exists(dest);
     int ok = 1;
     http_resp r;
+    memset(&r, 0, sizeof r);
     if (lone) {
         /* Already here whole (moved up by hand, or a download asked again): kept. */
         if (file_size(dest) != (int64_t)jget_num(lone, "file_size_bytes", -1)) {
@@ -1528,16 +1721,10 @@ static void run_rom_job(job *j) {
         int64_t base = 0;
         const cJSON *f;
         cJSON_ArrayForEach(f, files) {
-            const char *fn = jget_str(f, "file_name", ""), *in = game_subdir(rom, f);
+            const char *fn = jget_str(f, "file_name", "");
             if (left_out(&lr, rom, f) || other_disc(j, f)) continue;
-            char fdest[PATH_MAX_LEN], sub[PATH_MAX_LEN];
-            if (in[0]) {
-                path_join(sub, sizeof sub, dest, in);
-                path_join(fdest, sizeof fdest, sub, fn);
-                mkdir_p(sub);
-            } else {
-                path_join(fdest, sizeof fdest, dest, fn);
-            }
+            file_place(rom, f, dest, fdest, sizeof fdest);
+            mkdir_parent(fdest);
             int64_t size = (int64_t)jget_num(f, "file_size_bytes", -1);
             if (file_size(fdest) == size) {
                 base += size;
@@ -1558,6 +1745,7 @@ static void run_rom_job(job *j) {
     }
 
     if (ok && !cancelled(j)) {
+        unfinished_forget(j->target_id, j->disc, 0);
         record_rom(j, rom, m, game, multi, lone ? fs_name : NULL);
         LOGI("downloaded %s to %s", j->name, game);
         /* The extra emulators for this system get the same game: a hard link
@@ -1597,7 +1785,7 @@ static void run_rom_job(job *j) {
     } else {
         if (cancelled(j) && !(multi && had)) discard_partial(dest, multi);
         if (wrap && !had) rmdir(game); /* only when empty */
-        job_end(j, JOB_ERROR, "%s", r.error);
+        download_failed(j, rom, multi ? fdest : dest, &r);
     }
     profiles_free(maps);
     cJSON_Delete(rom);
@@ -1718,7 +1906,7 @@ static int clear_parts_in(const char *dir, int depth) {
             const int here = clear_parts_in(path, depth - 1);
             if (here && rmdir(path) == 0) LOGI("removed %s, a download or copy that didn't finish", path);
             gone += here;
-        } else if (ext_in_list(de->d_name, ".part,.tmp") && unlink(path) == 0) {
+        } else if (ext_in_list(de->d_name, ".part,.tmp") && !is_unfinished(path) && unlink(path) == 0) {
             LOGI("removed %s, a download or copy that didn't finish", path);
             gone++;
         }
@@ -1746,9 +1934,42 @@ static void clear_parts(void) {
     profiles_free(maps);
 }
 
+/* The downloads a full drive stopped before the restart, back in the list as
+ * they were. One whose file is gone has nothing to carry on from. */
+static void unfinished_load(void) {
+    state_lock();
+    cJSON *all = state_section("unfinished"), *e = all ? all->child : NULL;
+    while (e) {
+        cJSON *next = e->next;
+        job *j = file_size(jget_str(e, "part", "")) > 0 ? calloc(1, sizeof *j) : NULL;
+        if (j) {
+            j->type = JOB_ROM;
+            j->status = JOB_ERROR;
+            j->target_id = (int)jget_num(e, "rom_id", 0);
+            j->disc = (int)jget_num(e, "disc", 0);
+            j->done = (int64_t)jget_num(e, "done", 0);
+            j->total = (int64_t)jget_num(e, "total", 0);
+            str_copy(j->name, sizeof j->name, jget_str(e, "name", ""));
+            str_copy(j->cover, sizeof j->cover, jget_str(e, "cover", ""));
+            str_copy(j->platform, sizeof j->platform, jget_str(e, "platform", ""));
+            str_copy(j->error, sizeof j->error, jget_str(e, "error", ""));
+            pthread_mutex_lock(&g_q_lock);
+            j->id = ++g_job_seq;
+            j->next = g_jobs;
+            g_jobs = j;
+            pthread_mutex_unlock(&g_q_lock);
+        } else {
+            cJSON_DeleteItemFromObjectCaseSensitive(all, e->string);
+        }
+        e = next;
+    }
+    state_unlock();
+}
+
 void library_init(void) {
     http_on_back(romm_back);
     clear_parts();
+    unfinished_load();
     /* A copy: comparing old copies can take a while, and nothing waits on it. */
     config_lock();
     cJSON *profiles = cJSON_Duplicate(g_cfg.profiles, 1);
@@ -1942,12 +2163,17 @@ int library_retry(int id, char *err, int en) {
 }
 
 int library_clear_finished(void) {
-    int n = 0;
+    struct { int rom_id, disc; } gone[MAX_JOBS];
+    int n = 0, ngone = 0;
     pthread_mutex_lock(&g_q_lock);
     job **pp = &g_jobs;
     while (*pp) {
         if (finished(*pp)) {
             job *dead = *pp;
+            if (dead->type == JOB_ROM && ngone < MAX_JOBS && !downloading(dead)) {
+                gone[ngone].rom_id = dead->target_id;
+                gone[ngone++].disc = dead->disc;
+            }
             *pp = dead->next;
             free(dead);
             n++;
@@ -1956,6 +2182,8 @@ int library_clear_finished(void) {
         }
     }
     pthread_mutex_unlock(&g_q_lock);
+    /* The list is all that shows them: gone from it, their files go too. */
+    for (int i = 0; i < ngone; i++) unfinished_forget(gone[i].rom_id, gone[i].disc, 1);
     return n;
 }
 
@@ -1983,6 +2211,7 @@ int library_delete_rom(int rom_id, char *err, int en) {
             return -1;
         }
     }
+    unfinished_forget(rom_id, -1, 1);
     int removed = 0;
     state_lock();
     cJSON *roms = state_section("roms"), *e = roms ? roms->child : NULL;

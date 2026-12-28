@@ -21,6 +21,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <sys/param.h>
+#include <sys/mount.h>
+
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -36,6 +39,14 @@ typedef struct notify_request {
 } notify_request_t;
 int sceKernelSendNotificationRequest(int, notify_request_t *, size_t, int);
 
+
+int plat_room(const char *folder, int64_t *left, int64_t *unused) {
+    struct statfs s;
+    if (statfs(folder, &s) != 0) return -1;
+    *left = (int64_t)s.f_bavail * (int64_t)s.f_bsize;
+    *unused = (int64_t)s.f_bfree * (int64_t)s.f_bsize;
+    return 0;
+}
 
 int console_mkdir_p(const char *path) {
     char tmp[256];

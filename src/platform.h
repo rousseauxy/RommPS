@@ -4,6 +4,7 @@
 #define ROMM_PLATFORM_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include "cJSON.h"
 
@@ -95,6 +96,9 @@ typedef struct {
     /* The app runs the emulators, not this service: a systemd unit has no
      * screen to put them on (plat_play fills in what to run). */
     int app_plays;
+    /* The drive takes less than it says it has left (measured on a PS5: full
+     * with 86 GB of 937 left): a download that comes near gets a warning. */
+    int rough_room;
 } plat_info_t;
 
 const plat_info_t *plat_info(void);
@@ -215,6 +219,10 @@ void plat_mounts_set(const plat_mount *mounts, int n);
 /* Whether a folder has something mounted on it (one of plat_mounts_set's
  * on the real folder: what's in it then is another folder's). */
 int plat_is_mount(const char *path);
+
+/* What the drive a folder is on says it has left for us, and what's free on it
+ * altogether, in bytes. -1 when it can't be asked. */
+int plat_room(const char *folder, int64_t *left, int64_t *unused);
 
 /* The folder picker's shortcuts, the places worth going straight to (home,
  * cards, drives), each an absolute folder that's there now; the picker adds
