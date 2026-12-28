@@ -56,6 +56,10 @@ cJSON *library_installed(int limit);
 unsigned library_installed_sig(void);
 /* Whether a game is on the console now (RommPS asks as its sheet opens). */
 int library_on_console(int rom_id);
+/* Which game folders here aren't whole (a download that stopped, or is still
+ * going): those aren't "on the console". After a sync's scan; asks RomM about
+ * a folder once, and again for as long as it isn't whole. */
+void library_check_folders(void);
 /* A game kept as a folder of discs: the discs on the console now, [1, 3];
  * NULL for any other game. */
 cJSON *library_discs_here(int rom_id);

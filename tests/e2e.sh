@@ -1720,7 +1720,9 @@ nxrom '{"id":908,"platform_id":90,"name":"Old","fs_name":"Old","files":[
 nxrom '{"id":909,"platform_id":90,"name":"Empty","fs_name":"Empty","files":[{"id":9091,"file_name":"Empty [0100BBBB00000000][v0].nsp","content":"ROM:e"}]}'
 syncnow
 onc() { curl -sf "$API/api/roms/$1/on_console" | python3 -c "import json,sys; print(json.load(sys.stdin)['installed'])"; }
-[[ "$(onc 908)/$(onc 909)" == "True/True" ]] || fail "the old folders must be matched first: $(onc 908)/$(onc 909)"
+grep -q "matched $NX/roms/Old -> RomM rom 908" "$T/daemon.log" && grep -q "matched $NX/roms/Empty -> RomM rom 909" "$T/daemon.log" \
+  || fail "the old folders must be matched first"
+[[ "$(onc 908)/$(onc 909)" == "True/False" ]] || fail "an empty folder isn't a game on the console: $(onc 908)/$(onc 909)"
 python3 - "$API" <<'PY' >/dev/null
 import json, sys, urllib.request
 api = sys.argv[1]

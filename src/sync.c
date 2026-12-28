@@ -4893,6 +4893,7 @@ static void run_sync(const char *reason, int only_rom, sync_result *res) {
         scan_free(&c);
         return;
     }
+    if (!only_rom) library_check_folders();
     n64_split_pass(&c);
     share_saves(&c);
     scan_saves(&c);

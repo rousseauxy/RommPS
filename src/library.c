@@ -1396,6 +1396,127 @@ int library_install_rom(int rom_id, char *err, int en) {
     return install_packages(NULL, game, name, err, (size_t)en) > 0 ? 0 : -1;
 }
 
+/* ---- Folders a download hasn't filled ----
+ * The state's "unfinished_folders": a game's folder -> its RomM id, from the
+ * moment its files start to arrive until the last is in. */
+
+/* Caller holds state_lock. */
+static int folder_unfinished(const char *path) {
+    return cJSON_GetObjectItemCaseSensitive(state_section("unfinished_folders"), path) != NULL;
+}
+
+static void folder_mark(const char *path, int rom_id, int unfinished) {
+    state_lock();
+    cJSON *all = state_section("unfinished_folders"), *e = cJSON_GetObjectItemCaseSensitive(state_section("roms"), path);
+    const int was = folder_unfinished(path);
+    if (was && !unfinished) cJSON_DeleteItemFromObjectCaseSensitive(all, path);
+    if (!was && unfinished) cJSON_AddNumberToObject(all, path, rom_id);
+    if (e && unfinished) cJSON_DeleteItemFromObjectCaseSensitive(e, "whole");
+    if (e && !unfinished) jset_num(e, "whole", 1);
+    if (e || was != unfinished) state_save();
+    state_unlock();
+    if (was != unfinished) installed_changed();
+}
+
+/* How many files a game's folder holds, unfinished ones aside. */
+static int files_in(const char *dir, int depth) {
+    DIR *d = opendir(dir);
+    struct dirent *de;
+    int n = 0;
+    while (d && (de = readdir(d))) {
+        char path[PATH_MAX_LEN];
+        if (de->d_name[0] == '.' || ext_in_list(de->d_name, ".part,.tmp")) continue;
+        path_join(path, sizeof path, dir, de->d_name);
+        n += !dir_exists(path) ? 1 : depth > 0 ? files_in(path, depth - 1) : 0;
+    }
+    if (d) closedir(d);
+    return n;
+}
+
+/* The game's files that aren't here whole. *biggest: its biggest is one of
+ * them; *here: how many of RomM's are here, needed or not. */
+static int files_missing(const cJSON *rom, const leave_rules *lr, const char *game, int *biggest, int *here) {
+    int missing = 0;
+    int64_t most = -1;
+    const cJSON *f;
+    *biggest = *here = 0;
+    cJSON_ArrayForEach(f, cJSON_GetObjectItemCaseSensitive(rom, "files")) {
+        char path[PATH_MAX_LEN], sub[PATH_MAX_LEN];
+        const char *in = game_subdir(rom, f);
+        if (in[0]) path_join(sub, sizeof sub, game, in);
+        path_join(path, sizeof path, in[0] ? sub : game, jget_str(f, "file_name", ""));
+        const int64_t size = (int64_t)jget_num(f, "file_size_bytes", -1);
+        const int gone = file_size(path) != size;
+        *here += !gone && path_basename(path)[0] != '.';
+        if (left_out(lr, rom, f)) continue;
+        missing += gone;
+        if (size > most) {
+            most = size;
+            *biggest = gone;
+        }
+    }
+    return missing;
+}
+
+void library_check_folders(void) {
+    typedef struct { char path[PATH_MAX_LEN]; int rom_id, marked; } folder;
+    folder *todo = NULL;
+    int nt = 0, cap = 0;
+    const cJSON *e;
+    state_lock();
+    cJSON_ArrayForEach(e, state_section("roms")) {
+        /* One disc of several was asked for on its own: nothing to tell. */
+        if (jget_num(e, "rom_id", 0) <= 0 || jget_num(e, "whole", 0) || cJSON_GetObjectItemCaseSensitive(e, "discs") ||
+            !dir_exists(e->string))
+            continue;
+        if (nt == cap) {
+            cap = cap ? cap * 2 : 8;
+            folder *grown = realloc(todo, sizeof *todo * (size_t)cap);
+            if (!grown) break;
+            todo = grown;
+        }
+        str_copy(todo[nt].path, sizeof todo[nt].path, e->string);
+        todo[nt].rom_id = (int)jget_num(e, "rom_id", 0);
+        todo[nt++].marked = folder_unfinished(e->string);
+    }
+    state_unlock();
+    profile_map *maps = NULL;
+    const int n = nt ? load_maps(&maps) : 0;
+    for (int t = 0; t < nt; t++) {
+        char path[64];
+        long st = 0;
+        snprintf(path, sizeof path, "/api/roms/%d", todo[t].rom_id);
+        cJSON *rom = romm_call("GET", path, NULL, &st);
+        const profile_map *m = !rom ? NULL
+                                    : profile_find_for_platform(maps, n, jget_str(rom, "platform_slug", ""),
+                                                                jget_str(rom, "platform_fs_slug", ""));
+        if (st != 200 || !m) { /* asked again another time */
+            cJSON_Delete(rom);
+            continue;
+        }
+        const leave_rules lr = leave_rules_for(m, rom);
+        int biggest, here;
+        const int missing = files_missing(rom, &lr, todo[t].path, &biggest, &here);
+        /* One a download left before this was kept track of: every file is
+         * RomM's (one that isn't: the user's own folder), and the biggest never came. Only smaller ones missing can
+         * be what RomM got since (an update, DLC). */
+        const int unfinished = missing && !strcmp(path_basename(todo[t].path), jget_str(rom, "fs_name", "")) &&
+                               (todo[t].marked || biggest) && files_in(todo[t].path, 8) <= here;
+        state_lock();
+        const cJSON *now = cJSON_GetObjectItemCaseSensitive(state_section("roms"), todo[t].path);
+        const int settled = !now || jget_num(now, "whole", 0); /* a download finished it meanwhile */
+        state_unlock();
+        if (!settled) {
+            if (unfinished && !todo[t].marked)
+                LOGI("%s isn't whole (%d file%s missing): it can be downloaded", todo[t].path, missing, missing == 1 ? "" : "s");
+            folder_mark(todo[t].path, todo[t].rom_id, unfinished);
+        }
+        cJSON_Delete(rom);
+    }
+    profiles_free(maps);
+    free(todo);
+}
+
 static void run_rom_job(job *j) {
     char path[2048], dest[PATH_MAX_LEN];
     snprintf(path, sizeof path, "/api/roms/%d", j->target_id);
@@ -1523,6 +1644,8 @@ static void run_rom_job(job *j) {
         free(q);
         ok = romm_download(path, dest, progress_cb, j, &r) == 0;
     } else {
+        int biggest, here;
+        if (!j->disc && files_missing(rom, &lr, dest, &biggest, &here)) folder_mark(dest, j->target_id, 1);
         /* Fetched file by file into <rom_dir>/<fs_name>/ so nothing needs
          * unzipping, each in its folder within the game (game_subdir). */
         int64_t base = 0;
@@ -1559,6 +1682,7 @@ static void run_rom_job(job *j) {
 
     if (ok && !cancelled(j)) {
         record_rom(j, rom, m, game, multi, lone ? fs_name : NULL);
+        if (multi) folder_mark(game, j->target_id, 0);
         LOGI("downloaded %s to %s", j->name, game);
         /* The extra emulators for this system get the same game: a hard link
          * where they share a drive, a copy where they don't. */
@@ -3192,7 +3316,9 @@ cJSON *library_installed(int limit) {
     state_lock();
     cJSON_ArrayForEach(e, state_section("roms")) {
         int id = (int)jget_num(e, "rom_id", 0);
-        if (id <= 0 || jget_num(e, "with", 0) > 0 || !(file_exists(e->string) || dir_exists(e->string))) continue;
+        if (id <= 0 || jget_num(e, "with", 0) > 0 || folder_unfinished(e->string) ||
+            !(file_exists(e->string) || dir_exists(e->string)))
+            continue;
         double played = (double)file_mtime(e->string);
         cJSON_ArrayForEach(sv, state_section("saves"))
             if ((int)jget_num(sv, "rom_id", 0) == id && jget_num(sv, "mtime", 0) > played) played = jget_num(sv, "mtime", 0);
@@ -3254,7 +3380,8 @@ int library_on_console(int id) {
     const cJSON *e;
     state_lock();
     cJSON_ArrayForEach(e, state_section("roms"))
-        if ((int)jget_num(e, "rom_id", -1) == id && n < ROM_PLACES) str_copy(paths[n++], PATH_MAX_LEN, e->string);
+        if ((int)jget_num(e, "rom_id", -1) == id && n < ROM_PLACES && !folder_unfinished(e->string))
+            str_copy(paths[n++], PATH_MAX_LEN, e->string);
     state_unlock();
     for (int i = 0; i < n; i++)
         if (file_exists(paths[i]) || dir_exists(paths[i])) return 1;
