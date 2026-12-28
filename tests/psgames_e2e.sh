@@ -338,4 +338,19 @@ echo 7 > "$T/data/install_slow"; post /api/install '{"rom_id":744}' >/dev/null |
 echo "it said 0x80B21106" > "$T/data/install_fail" # for the second package, with nobody waiting any more
 until_row 744 "True False it said 0x80B21106" "a package turned down later must show with the game"
 
+echo "an install the console no longer knows of: its package goes once the game is there whole, not before"
+rm -f "$T/data/install_fail" "$T/data/install_slow"; : > "$T/data/offers"
+admin rom "$(python3 -c "import json; print(json.dumps({'id':791,'platform_id':74,'name':'Forgotten','fs_name':'Forgotten','files':[
+  {'id':7911,'file_name':'Forgotten [PPSA00991].pkg','sub':'','content':'the whole game'},
+  {'id':7912,'file_name':'song.pkg','sub':'dlc','content':'a song'}]}))")"
+printf 'Forgotten [PPSA00991].pkg none\nsong.pkg done\n' > "$T/data/install_state"
+post /api/download '{"rom_id":791,"name":"Forgotten"}' >/dev/null
+for _ in $(seq 1 80); do [[ "$(job 791)" == done* ]] && break; sleep 0.25; done
+P1="$T/games/PS5/Forgotten/Forgotten [PPSA00991].pkg"
+mkdir -p "$T/apps/PPSA00991"; touch "$T/apps/PPSA00991/app.json"; printf 'half of it' > "$T/apps/PPSA00991/app.pkg"
+fetch; sleep 15; settle_wait 791
+[[ -s "$P1" ]] || fail "the console's copy isn't whole, so the package stays"
+cp "$P1" "$T/apps/PPSA00991/app.pkg"; settle_wait 791
+[[ -f "$P1" && ! -s "$P1" && ! -s "$T/games/PS5/Forgotten/dlc/song.pkg" ]] || fail "it's in, so the packages go: $(ls -laR "$T/games/PS5/Forgotten")"
+
 echo PASS

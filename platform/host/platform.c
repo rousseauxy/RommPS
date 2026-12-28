@@ -177,7 +177,7 @@ install_state plat_install_state(const char *task, char *why, size_t n) {
     for (char *l = txt ? strtok_r(txt, "\r\n", &save) : NULL; l; l = strtok_r(NULL, "\r\n", &save)) {
         if (!tl || strncmp(l, task, tl) != 0 || l[tl] != ' ') continue;
         const char *s = l + tl + 1;
-        st = !strcmp(s, "done") ? INSTALL_DONE : !strcmp(s, "busy") ? INSTALL_BUSY : INSTALL_FAILED;
+        st = !strcmp(s, "done") ? INSTALL_DONE : !strcmp(s, "busy") ? INSTALL_BUSY : !strcmp(s, "none") ? INSTALL_NONE : INSTALL_FAILED;
         if (st == INSTALL_FAILED) str_copy(why, n, s);
     }
     free(txt);

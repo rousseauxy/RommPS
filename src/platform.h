@@ -162,9 +162,10 @@ int plat_install_package(const char *path, const char *name, char *task, size_t 
 
 /* How an install stands, by the task plat_install_package filled in (the
  * console's name for it, "" when it gave none). */
-typedef enum { INSTALL_FAILED = -1, INSTALL_UNKNOWN, INSTALL_BUSY, INSTALL_DONE } install_state;
+typedef enum { INSTALL_FAILED = -1, INSTALL_UNKNOWN, INSTALL_BUSY, INSTALL_DONE, INSTALL_NONE } install_state;
 /* DONE only when the console says all of it is in; FAILED with why. UNKNOWN
- * also when the console can't say. Host: the line "<task> done|busy|<why>" of
+ * also when the console can't say; NONE when it knows of no such install, as
+ * some time after one is done. Host: the line "<task> done|busy|none|<why>" of
  * <data>/install_state, a task being the package's file name. */
 install_state plat_install_state(const char *task, char *why, size_t n);
 

@@ -1422,6 +1422,16 @@ static void install_failed(const char *game, int rom_id, const char *name, const
     plat_notify("%s: %s wasn't installed\n%s", plat_product(), name, why);
 }
 
+/* An install the console no longer knows of: whether its game is on the
+ * console, byte for byte as big as the package. A big folder takes minutes
+ * to hand over, and its game can be in before we ask the first time. */
+static int copy_is_whole(const char *file) {
+    char id[16] = "", dir[PATH_MAX_LEN], copy[PATH_MAX_LEN];
+    if (gameid_ps4(file, id, sizeof id) != 0 || !detect_app_dir(id, dir, sizeof dir)) return 0;
+    snprintf(copy, sizeof copy, "%s/%s/app.pkg", dir, id);
+    return file_size(file) > 0 && file_size(copy) == file_size(file);
+}
+
 /* The installs the console was asked for, each looked after by its own task.
  * Nothing is deleted before the console says every one of them is in, has
  * stopped fetching from us and has the game: one that failed keeps them all. */
@@ -1460,7 +1470,8 @@ static int settle_tasks(void) {
             const int waiting = offered && (sent <= 0 || time(NULL) - at < INSTALL_QUIET_SEC);
             if (waiting) left++;
             if (!cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(t, "done"))) {
-                const install_state st = plat_install_state(jget_str(t, "task", ""), why, sizeof why);
+                install_state st = plat_install_state(jget_str(t, "task", ""), why, sizeof why);
+                if (st == INSTALL_NONE && copy_is_whole(file)) st = INSTALL_DONE;
                 if (st == INSTALL_FAILED) {
                     install_failed(a->path, a->rom_id, a->name, file, why);
                     failed = changed = 1;

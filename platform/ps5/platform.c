@@ -513,6 +513,7 @@ install_state plat_install_state(const char *task, char *why, size_t n) {
         const int all = done || (playable && s.total && s.downloaded >= s.total);
         st = all && (!s.copy_only || s.copy_percent >= 100) ? INSTALL_DONE : INSTALL_BUSY;
     }
+    if (st == INSTALL_UNKNOWN && !rc && none) st = INSTALL_NONE;
     LOGD("install %s: \"%s\", %llu of %llu, copy %d%%: %d", task, s.status, (unsigned long long)s.downloaded,
          (unsigned long long)s.total, (int)s.copy_percent, (int)st);
     pthread_mutex_unlock(&lock);
