@@ -347,6 +347,28 @@ const Game *LibraryPage::focused(App &app) const
     return nullptr;
 }
 
+const Game *LibraryPage::step(App &app, int by)
+{
+    if (mode_ != kGrid)
+        return nullptr;
+    GameList &l = grid(app);
+    // As in update_grid, which doesn't run while a game's details are open.
+    if (&l == focus_list_ && l.hidden.size() != focus_hidden_)
+        index_ = l.shown(focus_raw_);
+    const int to = index_ + by;
+    app.ensure(l, to - GameList::kPage / 2, to + GameList::kPage / 2);
+    const Game *g = l.at(to);
+    if (g)
+    {
+        index_ = to;
+        on_letters_ = grid_free_ = false;
+    }
+    focus_list_ = &l;
+    focus_raw_ = l.ready() ? l.raw(index_) : index_;
+    focus_hidden_ = l.hidden.size();
+    return g;
+}
+
 std::string LibraryPage::backdrop_cover(App &app) const
 {
     if (const Game *g = focused(app))

@@ -12,7 +12,8 @@
 //     to settle, the sync log and the saves kept in sync (sync_views.hpp).
 //   - Library (library_page.hpp): RomM's platforms; a platform's games in a
 //     grid with an A to Z bar; search. The backdrop eases toward the focused
-//     cover's colours; Cross opens a frosted sheet to download the game.
+//     cover's colours; Cross opens a frosted sheet to download the game,
+//     where L1 / R1 go to the game before or after it.
 //   - Downloads: the games on this console, most recently played first;
 //     Cross opens one's details sheet, where a held Cross deletes it.
 //   - Queue: what's queued and running; Cross cancels one.
@@ -591,6 +592,33 @@ class RommPS final : public app::Concept
             open_sheet(*g);
     }
 
+    // L1 / R1 on a game's details: those of the game before or after it, in
+    // the list they were opened from.
+    void step_sheet(int by, app::Feedback &feedback)
+    {
+        const rommps::Game *g = nullptr;
+        if (tab_ == kLibrary)
+            g = library_.step(app_, by);
+        else
+        {
+            shelve();
+            const int to = installed_row_ + by;
+            if (to >= 0 && to < static_cast<int>(shelf_.size()))
+            {
+                installed_row_ = to;
+                installed_free_ = false;
+                g = downloaded_game();
+            }
+        }
+        if (!g)
+        {
+            refuse(feedback, 0.0f);
+            return;
+        }
+        feedback.play(audio::Cue::tab);
+        open_sheet(*g);
+    }
+
     // The sheet's actions for the focused game, and whether each can be used.
     struct SheetAction
     {
@@ -813,6 +841,12 @@ class RommPS final : public app::Concept
                 feedback.play(audio::Cue::back);
                 addons_open_ = false;
             }
+            return;
+        }
+        // Not while Cross is held: a hold to delete stays with its game.
+        if ((input.is_pressed(Action::page_prev) || input.is_pressed(Action::page_next)) && !input.is_held(Action::confirm))
+        {
+            step_sheet(input.is_pressed(Action::page_next) ? 1 : -1, feedback);
             return;
         }
         // A version of the game rather than the game itself: its ways to play too.
@@ -2285,10 +2319,14 @@ class RommPS final : public app::Concept
         {
             // Scrolling, with the D-pad or the left stick, when there's something to scroll.
             const bool scroll = addons_open_ || summary_max_ > 0.0f;
-            const ui::Hint hints[] = {{ui::Button::dpad, addons_open_ ? "Scroll" : "Hold to scroll", ui::Button::left_stick},
-                                      {ui::Button::cross, "Choose"},
-                                      {ui::Button::circle, "Back"}};
-            hint_row(list, fonts, style, scroll ? hints : hints + 1, scroll ? 3 : 2);
+            std::vector<ui::Hint> hints;
+            if (!addons_open_)
+                hints.push_back({ui::Button::l1, "Games", ui::Button::r1});
+            if (scroll)
+                hints.push_back({ui::Button::dpad, addons_open_ ? "Scroll" : "Hold to scroll", ui::Button::left_stick});
+            hints.push_back({ui::Button::cross, "Choose"});
+            hints.push_back({ui::Button::circle, "Back"});
+            hint_row(list, fonts, style, hints.data(), static_cast<int>(hints.size()));
             return;
         }
         if (notes_.active())

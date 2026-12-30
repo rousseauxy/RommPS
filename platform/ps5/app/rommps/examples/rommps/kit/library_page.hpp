@@ -97,6 +97,9 @@ class LibraryPage
               float clock, float age) const;
     // The game the focus is on (nullptr on a platform tile or a placeholder).
     const Game *focused(App &app) const;
+    // Moves the focus to the game before (-1) or after (1) it in the grid and
+    // returns that one; nullptr at either end, or while it's still loading.
+    const Game *step(App &app, int by);
     // A cover to colour the backdrop with ("" for none).
     std::string backdrop_cover(App &app) const;
     std::vector<hui::ui::Hint> hints() const;
