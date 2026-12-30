@@ -3404,18 +3404,21 @@ static int any_on_console(const cJSON *o) {
 }
 
 /* What a Switch entry with no title id in its name turned out to be once
- * down (its record's "title_id"): an update or DLC, else NX_NONE. */
+ * down (its records' "title_id"): an update or DLC when that's all it holds,
+ * else NX_NONE. A folder with the game and its update is the game. */
 static nx_kind nx_found_as(int rom_id) {
     nx_kind k = NX_NONE;
+    int game = 0;
     const cJSON *e;
     state_lock();
     cJSON_ArrayForEach(e, state_section("roms")) {
         if ((int)jget_num(e, "rom_id", 0) != rom_id) continue;
         const switchid_kind x = switchid_kind_of(strtoull(jget_str(e, "title_id", "0"), NULL, 16));
         if (x == SWITCHID_UPDATE || x == SWITCHID_DLC) k = x == SWITCHID_UPDATE ? NX_UPDATE : NX_DLC;
+        else game = 1;
     }
     state_unlock();
-    return k;
+    return game ? NX_NONE : k;
 }
 
 /* A game RomM lists as a package whose app the console already has (put

@@ -2287,7 +2287,25 @@ post /api/download '{"rom_id":947}' >/dev/null
   || fail "the game downloaded after must take its update in: $(nxrec "$NX/updates/Isle v1.2.0.nsp")"
 for g in 947 945; do post /api/delete "{\"rom_id\":$g}" >/dev/null; done
 [[ -z "$(find "$NX" -name 'Isle*' -o -name 'Crossing*')" ]] || fail "removing a game removes the updates it took in: $(find "$NX" -name 'Isle*' -o -name 'Crossing*')"
-rm -rf "$NS/$U1/$CR" "$NS/$U1/$IS" "$T/isle.nsp"
+echo "    a folder with a game and its update, neither named by its title id, stays a game once it's down"
+python3 "$ROOT/tests/make_switch.py" nsp "$T/cove.nsp" 0100C0DE0C000000 "$T/made-up.keys"
+python3 "$ROOT/tests/make_switch.py" nsp "$T/cove-up.nsp" 0100C0DE0C000800 "$T/made-up.keys"
+nxrom "{\"id\":949,\"platform_id\":90,\"name\":\"Cove\",\"fs_name\":\"Cove\",\"files\":[
+  {\"id\":9491,\"file_name\":\"cove.nsp\",\"category\":\"game\",\"content_b64\":\"$(base64 -w0 "$T/cove.nsp")\"},
+  {\"id\":9492,\"file_name\":\"cove_v65536.nsp\",\"category\":\"update\",\"content_b64\":\"$(base64 -w0 "$T/cove-up.nsp")\"}]}"
+# $1: the page size, another one each time: a page just asked for is kept for a while.
+nxcove() { curl -sf "$API/api/roms?platform_id=90&limit=$1&search=cove" | python3 -c "
+import json,sys
+for g in json.load(sys.stdin)['items']: print(g['id'], bool(g.get('not_game')), g.get('addon',''), g['installed'])"; }
+[[ "$(nxcove 60)" == "949 False  False" ]] || fail "before its download the folder is a game: $(nxcove 60)"
+post /api/download '{"rom_id":949}' >/dev/null
+[[ "$(nxdone 949)" == done ]] || fail "the game and its update didn't download: $(curl -sf "$API/api/downloads")"
+syncnow # which reads what the update is
+[[ "$(nxrec "$NX/roms/cove.nsp")/$(nxrec "$NX/updates/cove_v65536.nsp")" == *0100C0DE0C000000*/*0100C0DE0C000800* ]] \
+  || fail "both files' title ids: $(nxrec "$NX/roms/cove.nsp")/$(nxrec "$NX/updates/cove_v65536.nsp")"
+[[ "$(nxcove 61)" == "949 False  True" ]] || fail "once down, the folder must still be a game: $(nxcove 61)"
+post /api/delete '{"rom_id":949}' >/dev/null
+rm -rf "$NS/$U1/$CR" "$NS/$U1/$IS" "$T/isle.nsp" "$T/cove.nsp" "$T/cove-up.nsp"
 
 echo "28c. Xbox saves: E:\\UDATA\\<title id> inside xemu's hard disk image, as RomM's save unit; never while xemu runs"
 XB="$T/homebrew/PPSA97358"; XS="$T/xbsave"; mkdir -p "$XB/games" "$XB/hdd" "$XS/006412E217B6"
